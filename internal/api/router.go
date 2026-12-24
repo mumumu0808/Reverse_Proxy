@@ -40,6 +40,7 @@ type Server struct {
 	hasLastTOTPCounter bool
 	version            string // 备份文件元信息里的应用版本
 	restoreGuard       func() (func(), error)
+	certBackup         CertificateBackup
 	restoreHook        func() []string // 配置导入后的热重载回调，返回未能生效的服务说明
 }
 

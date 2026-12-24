@@ -108,7 +108,7 @@ func TestInspectSignedRunRejectsMalformedPackages(t *testing.T) {
 			} else {
 				path = buildRun(t, tc.files, tc.order)
 			}
-			_, _, err := inspectSignedRun(path, dir)
+			_, _, _, err := NewManager("1.0.0", dir).inspectSignedRun(path)
 			if tc.wantSub == "" {
 				if err == nil {
 					t.Fatal("期望解析失败")

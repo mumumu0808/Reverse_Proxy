@@ -3,6 +3,7 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -98,7 +99,7 @@ func TestAccessSessionScopeExpiryAndRevocation(t *testing.T) {
 		if s.Source == "forward" {
 			e.access.mu.Lock()
 			s.ExpiresAt = time.Now().Add(-time.Second)
-			e.access.sessions[s.ID] = s
+			e.access.putLocked(s)
 			e.access.mu.Unlock()
 		}
 	}
@@ -167,5 +168,60 @@ func TestBusinessAccessVerificationHasSeparateBudget(t *testing.T) {
 	}
 	if ok, w := accessRequest(e, "app.example", "r1", "203.0.113.9", nil, true); !ok {
 		t.Fatal("business auth depended on occupied admin budget", w.Code)
+	}
+}
+
+func TestAccessIndexStaysConsistent(t *testing.T) {
+	c, e := accessFixture(t)
+	_, _, fp, _ := e.accessSnapshot("group")
+	for i := 0; i < maxAccessSessions+100; i++ {
+		e.storeAccessSession(AccessSession{ID: fmt.Sprint(i), GroupID: "group", IP: fmt.Sprintf("10.0.%d.%d", i/250, i%250), EntityID: "tcp", Source: "forward", Mode: "ip", CreatedAt: time.Unix(int64(i), 0), ExpiresAt: time.Now().Add(time.Hour), fingerprint: fp})
+	}
+	count := func() (int, int) {
+		e.access.mu.Lock()
+		defer e.access.mu.Unlock()
+		n := 0
+		for _, ids := range e.access.byClient {
+			n += len(ids)
+		}
+		return len(e.access.sessions), n
+	}
+	if s, i := count(); s != maxAccessSessions || i != s {
+		t.Fatal("index diverged from sessions:", s, i)
+	}
+	last := fmt.Sprintf("10.0.%d.%d", (maxAccessSessions+99)/250, (maxAccessSessions+99)%250)
+	if !e.CheckForwardAccess("group", last, "tcp") || e.CheckForwardAccess("group", "10.0.0.0", "tcp") {
+		t.Fatal("wrong session matched after eviction")
+	}
+	if err := c.Update(func(c *config.Config) error { c.AccessUsers[0].Enabled = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if e.CheckForwardAccess("group", last, "tcp") {
+		t.Fatal("cached snapshot outlived a configuration change")
+	}
+	e.AccessSessions()
+	if s, i := count(); s != 0 || i != 0 {
+		t.Fatal("revoked sessions retained:", s, i)
+	}
+}
+
+func BenchmarkCheckForwardAccess(b *testing.B) {
+	cfg, err := config.Load(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer cfg.State().Close()
+	cfg.AccessGroups = []config.AccessGroup{{ID: "g", Name: "g", Enabled: true, SessionMinutes: 60, UserIDs: []string{"u"}}}
+	cfg.AccessUsers = []config.AccessUser{{ID: "u", Username: "u", Enabled: true, PasswordHash: "x"}}
+	e := NewEngine(cfg)
+	_, _, fp, _ := e.accessSnapshot("g")
+	for i := 0; i < 1000; i++ {
+		e.storeAccessSession(AccessSession{ID: fmt.Sprint(i), GroupID: "g", IP: fmt.Sprintf("10.0.%d.%d", i/250, i%250), EntityID: "r", Source: "forward", Mode: "ip", ExpiresAt: time.Now().Add(time.Hour), fingerprint: fp})
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if !e.CheckForwardAccess("g", "10.0.3.249", "r") {
+			b.Fatal("denied")
+		}
 	}
 }

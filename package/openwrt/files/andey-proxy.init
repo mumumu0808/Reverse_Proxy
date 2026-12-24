@@ -28,6 +28,8 @@ start_service() {
 	procd_set_param command "$PROG" -cd "$confdir" -p "$port"
 	[ "$admin_http" = "1" ] && procd_append_param command -admin-http
 	procd_set_param respawn "${respawn_threshold:-3600}" "${respawn_timeout:-5}" "${respawn_retry:-5}"
+	# 站点连接数上限会参考此值；默认 4096 在多站点反向代理时偏低。
+	procd_set_param limits nofile="65535 65535"
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_close_instance

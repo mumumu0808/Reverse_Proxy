@@ -191,6 +191,9 @@ cp -f "$TMP/andey-proxy-uninstall" "$INSTALL_DIR/andey-proxy-uninstall"
 chmod 755 "$INSTALL_DIR/andey-proxy-uninstall"
 mkdir -p "$CONF_DIR"
 chmod 700 "$CONF_DIR"
+# 记录本次安装的原始文件摘要：后台升级据此区分"未改动"与"管理员改过"的文件。
+mkdir -p /usr/share/doc/andey-proxy
+cp -f "$TMP/files.sha256" /usr/share/doc/andey-proxy/files.sha256
 if [ -d "$TMP/notices" ]; then
   mkdir -p /usr/share/doc/andey-proxy/third-party
   cp -R "$TMP/notices/." /usr/share/doc/andey-proxy/third-party/
@@ -222,17 +225,8 @@ UCIEOF
     /etc/init.d/$BIN_NAME enable
     /etc/init.d/$BIN_NAME start ;;
   systemd)
-    cat > /etc/systemd/system/$BIN_NAME.service <<EOF
-[Unit]
-Description=andey-Proxy
-After=network-online.target
-[Service]
-ExecStart=$INSTALL_DIR/$BIN_NAME -cd $CONF_DIR
-Restart=always
-RestartSec=5
-[Install]
-WantedBy=multi-user.target
-EOF
+    cp -f "$TMP/andey-proxy.service" /etc/systemd/system/$BIN_NAME.service
+    chmod 644 /etc/systemd/system/$BIN_NAME.service
     systemctl daemon-reload
     systemctl enable --now "$BIN_NAME" ;;
   manual) echo "手动启动: $INSTALL_DIR/$BIN_NAME -cd $CONF_DIR" ;;

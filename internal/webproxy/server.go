@@ -73,6 +73,7 @@ type siteServer struct {
 	ln               net.Listener
 	logs             *forward.RingLog
 	limiter          *ruleLimiter
+	authLimiter      *basicAuthLimiter // BasicAuth 失败锁定（测试直接构造时可为 nil）
 	protection       *guard.Engine
 	poolAdmissionFor func(string) *poolAdmission
 
@@ -163,7 +164,23 @@ func (s *Service) Stop() {
 
 // Reload 按当前配置增量调整监听器：
 // 新增/重新启用 → 启动；删除/禁用/配置变化/处于错误状态 → 重启或停止。
+// 返回任一站点的启动错误；只关心单个站点的调用方应使用 ReloadSite。
 func (s *Service) Reload() error {
+	for _, err := range s.reload() {
+		return err
+	}
+	return nil
+}
+
+// ReloadSite 与 Reload 同样调整全部监听器，但只返回指定站点自身的错误：
+// 其他站点的既有故障（如端口被外部程序占用）不应让本次修改被回滚，
+// 它们的状态仍由 SiteStatus 与隧道状态反映。
+func (s *Service) ReloadSite(id string) error {
+	return s.reload()[id]
+}
+
+// reload 调整监听器并返回各站点的启动错误（站点 ID → 错误）。
+func (s *Service) reload() map[string]error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 	s.cfg.RLock()
@@ -177,7 +194,7 @@ func (s *Service) Reload() error {
 
 	var toStop []*siteServer
 	var toStart []config.Site
-	var firstErr error
+	errs := make(map[string]error)
 
 	s.mu.Lock()
 	for id, ss := range s.sites {
@@ -223,17 +240,19 @@ func (s *Service) Reload() error {
 	}
 	s.mu.Lock()
 	for _, site := range toStart {
-		if err := s.startLocked(site); err != nil && firstErr == nil {
-			firstErr = err
+		if err := s.startLocked(site); err != nil {
+			errs[site.ID] = err
 		}
 	}
 	s.mu.Unlock()
 	s.syncFirewall()
-	if err := s.SyncTunnelOrigins(); err != nil && firstErr == nil {
-		firstErr = err
+	for id, err := range s.syncTunnelOrigins() {
+		if errs[id] == nil {
+			errs[id] = err
+		}
 	}
 	s.reloadRuleHealth()
-	return firstErr
+	return errs
 }
 
 // syncFirewall 按当前配置向防火墙管理器上报 web 来源的期望放行集合：
@@ -268,6 +287,7 @@ func (s *Service) startLocked(site config.Site) error {
 		site:             site,
 		logs:             forward.NewRingLog(300),
 		limiter:          newRuleLimiter(),
+		authLimiter:      newBasicAuthLimiter(),
 		protection:       s.Protection,
 		poolAdmissionFor: s.poolAdmissionFor,
 		revHandler:       make(map[string]http.Handler),
@@ -287,11 +307,13 @@ func (s *Service) startLocked(site config.Site) error {
 		notify.Publish(notify.Event{Type: notify.TypeSiteListenError, Entity: site.Name, Level: notify.LevelError, Message: "站点 " + site.Name + " 监听 " + site.Listen + " 失败: " + err.Error()})
 		return err
 	}
+	ln = &gatedListener{Listener: ln, gate: siteConns}
 	ss.ln = ln
 	ss.srv = &http.Server{
 		Handler:           &siteHandler{ss: ss},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		ConnState:         siteConns.connState,
 		// 不设 WriteTimeout，避免掐断 WebSocket/流式长连接
 	}
 	if site.TLS {
@@ -352,13 +374,53 @@ func (ss *siteServer) closeHijackedConnections() {
 // trackedConn 包装被 Hijack 的连接：登记到站点表，关闭时自动移除。
 type trackedConn struct {
 	net.Conn
-	ss *siteServer
+	ss   *siteServer
+	rule *config.SubRule // 建立连接时命中的规则，可为 nil
 }
 
 func (c *trackedConn) Close() error {
 	err := c.Conn.Close()
 	c.ss.hijacked.Delete(c)
 	return err
+}
+
+// streamRevoked 判断升级连接（WebSocket 等）所依据的规则是否已停用、删除，
+// 或改变了入口、目标与访问控制。仅改名称、限速、响应头等不影响既有连接；
+// 后端池内的节点调整也不会中断连接。
+func (ss *siteServer) streamRevoked(c *trackedConn) bool {
+	if c.rule == nil {
+		return false
+	}
+	site := ss.siteSnapshot()
+	for i := range site.Rules {
+		if site.Rules[i].ID == c.rule.ID {
+			return !reflect.DeepEqual(streamRuleKey(&site.Rules[i]), streamRuleKey(c.rule))
+		}
+	}
+	return true
+}
+
+func streamRuleKey(r *config.SubRule) config.SubRule {
+	key := config.SubRule{
+		Enabled: r.Enabled, Type: r.Type, FrontendHost: r.FrontendHost, FrontendPath: r.FrontendPath,
+		BackendPoolID: r.BackendPoolID, PolicyID: r.PolicyID, AccessGroupID: r.AccessGroupID,
+		BasicAuth: r.BasicAuth, AuthUser: r.AuthUser, AuthPass: r.AuthPass,
+		IPListMode: r.IPListMode, IPList: r.IPList, UAListMode: r.UAListMode, UAList: r.UAList,
+	}
+	if r.BackendPoolID == "" {
+		key.Backends = r.Backends
+	}
+	return key
+}
+
+// closeRevokedStreams 关闭规则变更后不再有效的升级连接。
+func (ss *siteServer) closeRevokedStreams() {
+	ss.hijacked.Range(func(key, _ any) bool {
+		if conn, ok := key.(*trackedConn); ok && ss.streamRevoked(conn) {
+			_ = conn.Close()
+		}
+		return true
+	})
 }
 
 func (ss *siteServer) siteSnapshot() config.Site {
@@ -439,6 +501,7 @@ func (ss *siteServer) updateSite(site config.Site) {
 	for _, h := range retired {
 		h.shutdown()
 	}
+	ss.closeRevokedStreams()
 }
 
 // cloneSite creates an immutable runtime snapshot. A shallow struct copy would

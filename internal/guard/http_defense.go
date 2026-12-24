@@ -1,7 +1,8 @@
 package guard
 
 import (
-	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"andey-proxy/internal/config"
+	"andey-proxy/internal/netutil"
 	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
 	coraza "github.com/corazawaf/coraza/v3"
 	"github.com/corazawaf/coraza/v3/types"
@@ -71,6 +73,8 @@ type ccRuntime struct {
 // 热路径只做单 key 读写。
 const ccPruneInterval = 2 * time.Second
 
+const maxCCCounters = 4096
+
 func (cc *ccRuntime) pruneLocked(at time.Time) {
 	if !cc.lastPrune.IsZero() && at.Sub(cc.lastPrune) < ccPruneInterval {
 		return
@@ -81,6 +85,24 @@ func (cc *ccRuntime) pruneLocked(at time.Time) {
 			delete(cc.counts, key)
 		}
 	}
+}
+
+// makeRoomLocked 在新增计数前保证表未满：过期项由 pruneLocked 定期清理，仍满时从小样本中
+// 淘汰计数最低的项。绝不能因表满拒绝新来源，否则大量地址即可让正常访客全部被拒。
+func (cc *ccRuntime) makeRoomLocked() {
+	if len(cc.counts) < maxCCCounters {
+		return
+	}
+	victim, lowest, sampled := "", 0, 0
+	for key, v := range cc.counts {
+		if weight := v.requests + v.notFound; victim == "" || weight < lowest {
+			victim, lowest = key, weight
+		}
+		if sampled++; sampled >= 64 {
+			break
+		}
+	}
+	delete(cc.counts, victim)
 }
 
 func (e *Engine) httpPolicies(ids []string) []compiledPolicy {
@@ -140,11 +162,11 @@ func (e *Engine) checkCC(p compiledPolicy, ip, entity string, at time.Time) bool
 		e.cc.counts = map[string]ccCounter{}
 	}
 	e.cc.pruneLocked(at)
-	key := p.conf.ID + "|" + ip
+	source := netutil.ClientKey(ip)
+	key := p.conf.ID + "|" + source
 	counter, ok := e.cc.counts[key]
-	if !ok && len(e.cc.counts) >= 4096 {
-		e.cc.mu.Unlock()
-		return e.deny(ip, "", "web", entity, p.conf.ID, "CC计数容量达到上限")
+	if !ok {
+		e.cc.makeRoomLocked()
 	}
 	if !ok || counter.settings != *c {
 		counter = ccCounter{at: at, settings: *c}
@@ -156,7 +178,9 @@ func (e *Engine) checkCC(p compiledPolicy, ip, entity string, at time.Time) bool
 	if allowed {
 		return true
 	}
-	if c.BanSeconds > 0 {
+	// 封禁按单个地址记录：归并到 /64 的来源只在首次超限时封禁一次，
+	// 其余地址由共享计数拒绝，避免轮换地址写满封禁表。
+	if c.BanSeconds > 0 && (source == ip || counter.requests == c.MaxRequests+1) {
 		_ = e.AddBan(Ban{IP: ip, Reason: "CC请求频率超限", ExpiresAt: at.Add(time.Duration(c.BanSeconds) * time.Second)})
 	}
 	return e.deny(ip, "", "web", entity, p.conf.ID, "CC请求频率超限")
@@ -171,7 +195,8 @@ func (e *Engine) ObserveHTTPStatus(ip, entity string, status int, ids []string) 
 			continue
 		}
 		at := time.Now()
-		key := p.conf.ID + "|" + ip
+		source := netutil.ClientKey(ip)
+		key := p.conf.ID + "|" + source
 		e.cc.mu.Lock()
 		if e.cc.counts == nil {
 			e.cc.counts = map[string]ccCounter{}
@@ -182,9 +207,8 @@ func (e *Engine) ObserveHTTPStatus(ip, entity string, status int, ids []string) 
 			e.cc.mu.Unlock()
 			continue
 		}
-		if !ok && len(e.cc.counts) >= 4096 {
-			e.cc.mu.Unlock()
-			continue
+		if !ok {
+			e.cc.makeRoomLocked()
 		}
 		if !ok || counter.settings != *c || at.Sub(counter.at) >= time.Duration(c.WindowSeconds)*time.Second {
 			counter = ccCounter{at: at, settings: *c}
@@ -195,6 +219,10 @@ func (e *Engine) ObserveHTTPStatus(ip, entity string, status int, ids []string) 
 			counter.notFound = 0
 		}
 		ban := counter.notFound >= c.NotFoundThreshold
+		if ban && source != ip {
+			// 归并来源重新计数，同一 /64 的其他地址须再次达到阈值才会被封禁。
+			counter.notFound = 0
+		}
 		e.cc.counts[key] = counter
 		e.cc.mu.Unlock()
 		if ban {
@@ -243,16 +271,55 @@ func (e *Engine) InspectHTTP(w http.ResponseWriter, r *http.Request, ip, entity 
 	}
 	settings := chosen.conf.WAF
 	observe := settings.DetectionOnly
+	waf, err := prepareWAF()
+	if err != nil {
+		http.Error(w, "503 WAF unavailable", 503)
+		return false
+	}
+	// 先读完请求体再占用检测名额：读取速度由客户端决定，持有名额读取会让
+	// 少量慢速上传占满全部名额，使所有启用 WAF 的站点返回 503。
+	limit := int64(bodyLimitKiB) << 10
+	var body []byte
+	if r.Body != nil && r.Body != http.NoBody {
+		release, ok := wafBodies.acquire(ip)
+		if !ok {
+			http.Error(w, "503 WAF capacity reached", 503)
+			return false
+		}
+		controller := http.NewResponseController(w)
+		_ = controller.SetReadDeadline(time.Now().Add(wafBodyTimeout))
+		original := r.Body
+		var readErr error
+		body, readErr = wafBodies.read(original, limit+1)
+		_ = controller.SetReadDeadline(time.Time{})
+		// 缓冲会保留到后续处理器读完为止，额度须同步保留：上游读取缓慢时，
+		// 提前归还会让大量已检测的请求体突破内存上限。处理器未读取时由请求结束兜底。
+		held := int64(len(body))
+		done := sync.OnceFunc(func() { wafBodies.free(held); release() })
+		context.AfterFunc(r.Context(), done)
+		r.Body = restoredBody{Reader: io.MultiReader(newReplayBody(body, done), original), original: original}
+		if errors.Is(readErr, errWAFBodyBudget) {
+			http.Error(w, "503 WAF capacity reached", 503)
+			return false
+		}
+		if readErr != nil {
+			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体读取失败", observe)
+			http.Error(w, "400 Request body could not be read", 400)
+			return false
+		}
+		if int64(len(body)) > limit {
+			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体超过检测上限", observe)
+			if !observe {
+				http.Error(w, "413 Request body exceeds WAF limit", 413)
+				return false
+			}
+		}
+	}
 	select {
 	case wafTransactions <- struct{}{}:
 		defer func() { <-wafTransactions }()
 	default:
 		http.Error(w, "503 WAF capacity reached", 503)
-		return false
-	}
-	waf, err := prepareWAF()
-	if err != nil {
-		http.Error(w, "503 WAF unavailable", 503)
 		return false
 	}
 	tx := waf.NewTransaction()
@@ -273,28 +340,8 @@ func (e *Engine) InspectHTTP(w http.ResponseWriter, r *http.Request, ip, entity 
 		}
 	}
 	interrupted := tx.ProcessRequestHeaders() != nil
-	limit := int64(bodyLimitKiB) << 10
-	if !interrupted && r.Body != nil && r.Body != http.NoBody {
-		controller := http.NewResponseController(w)
-		_ = controller.SetReadDeadline(time.Now().Add(10 * time.Second))
-		original := r.Body
-		body, readErr := io.ReadAll(io.LimitReader(original, limit+1))
-		_ = controller.SetReadDeadline(time.Time{})
-		r.Body = restoredBody{Reader: io.MultiReader(bytes.NewReader(body), original), original: original}
-		if readErr != nil {
-			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体读取失败", observe)
-			http.Error(w, "400 Request body could not be read", 400)
-			return false
-		}
-		if int64(len(body)) > limit {
-			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体超过检测上限", observe)
-			if !observe {
-				http.Error(w, "413 Request body exceeds WAF limit", 413)
-				return false
-			}
-			body = body[:limit]
-		}
-		_, _, err = tx.WriteRequestBody(body)
+	if !interrupted && len(body) > 0 {
+		_, _, err = tx.WriteRequestBody(body[:min(int64(len(body)), limit)])
 	}
 	if !interrupted && err == nil {
 		_, err = tx.ProcessRequestBody()

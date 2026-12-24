@@ -13,6 +13,15 @@ import (
 
 // handleBackupExport 导出加密备份：密码二次确认后，把解密后的配置明文
 // 用备份口令重新加密为自描述文件，以附件形式下发。明文绝不写日志、不落盘。
+// CertificateBackup 读写不在配置文件内的证书材料，由证书模块实现。
+type CertificateBackup interface {
+	ExportBackup() (backup.Certificates, error)
+	RestoreBackup(backup.Certificates) []string
+}
+
+// SetCertificateBackup 让备份导出与导入包含证书文件。
+func (s *Server) SetCertificateBackup(c CertificateBackup) { s.certBackup = c }
+
 func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password       string `json:"password"`
@@ -43,6 +52,17 @@ func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		Fail(w, 500, "读取配置失败")
 		return
+	}
+	if s.certBackup != nil {
+		certs, err := s.certBackup.ExportBackup()
+		if err == nil {
+			plain, err = backup.WithCertificates(plain, certs)
+		}
+		if err != nil {
+			log.Printf("[security] 导出备份时读取证书文件失败: %v", err)
+			Fail(w, 500, "读取证书文件失败，未生成备份")
+			return
+		}
 	}
 	data, err := backup.Encrypt(plain, body.BackupPassword, s.version, time.Now())
 	if err != nil {
@@ -94,6 +114,11 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		Fail(w, 400, err.Error())
 		return
 	}
+	certs, err := backup.CertificatesOf(plain)
+	if err != nil {
+		Fail(w, 400, err.Error())
+		return
+	}
 	if s.restoreGuard != nil {
 		release, err := s.restoreGuard()
 		if err != nil {
@@ -115,8 +140,12 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	// 热重载各服务。配置本身已落盘、重启后也会加载，但某个服务重载失败时
 	// 运行态仍停留在旧配置：必须回传给调用方，否则接口报成功而行为不符。
 	var warnings []string
+	if s.certBackup != nil {
+		// 须在热重载之前写回，否则证书模块会把缺失的证书当成待申请。
+		warnings = s.certBackup.RestoreBackup(certs)
+	}
 	if s.restoreHook != nil {
-		warnings = s.restoreHook()
+		warnings = append(warnings, s.restoreHook()...)
 	}
 	log.Printf("[security] 已从备份导入配置，全部会话已撤销，客户端: %s", directIP(r.RemoteAddr))
 	for _, warning := range warnings {

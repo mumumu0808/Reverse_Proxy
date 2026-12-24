@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -21,6 +22,8 @@ var errRuleNotFound = errors.New("规则不存在")
 
 // RegisterRoutes 在已认证的 chi 分组上注册端口转发 CRUD 路由。
 func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
+	// 串行化修改与失败回滚，避免并发请求互相覆盖。
+	var mutation sync.Mutex
 	r.Get("/api/forwards", func(w http.ResponseWriter, _ *http.Request) {
 		cfg.RLock()
 		rules := append([]config.ForwardRule(nil), cfg.Forwards...)
@@ -42,6 +45,8 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 	})
 
 	r.Post("/api/forwards", func(w http.ResponseWriter, req *http.Request) {
+		mutation.Lock()
+		defer mutation.Unlock()
 		var rule config.ForwardRule
 		if err := api.DecodeBody(req, &rule); err != nil {
 			api.FailDecode(w, err, "请求格式错误")
@@ -62,7 +67,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 			api.Fail(w, 500, "保存配置失败")
 			return
 		}
-		if err := svc.Reload(); err != nil {
+		if err := svc.ReloadRule(rule.ID); err != nil {
 			// 监听启动失败（如端口被占用）：回滚新增的规则
 			_ = cfg.Update(func(c *config.Config) error {
 				for i := range c.Forwards {
@@ -82,6 +87,8 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 	})
 
 	r.Put("/api/forwards/{id}", func(w http.ResponseWriter, req *http.Request) {
+		mutation.Lock()
+		defer mutation.Unlock()
 		var body config.ForwardRule
 		if err := api.DecodeBody(req, &body); err != nil {
 			api.FailDecode(w, err, "请求格式错误")
@@ -129,7 +136,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 			api.Fail(w, 500, "保存配置失败")
 			return
 		}
-		if reloadErr := svc.Reload(); reloadErr != nil {
+		if reloadErr := svc.ReloadRule(id); reloadErr != nil {
 			rollbackErr := cfg.Update(func(c *config.Config) error {
 				for i := range c.Forwards {
 					if c.Forwards[i].ID == id {
@@ -152,6 +159,8 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 	})
 
 	r.Delete("/api/forwards/{id}", func(w http.ResponseWriter, req *http.Request) {
+		mutation.Lock()
+		defer mutation.Unlock()
 		id := chi.URLParam(req, "id")
 		err := cfg.Update(func(c *config.Config) error {
 			for i := range c.Forwards {
@@ -177,6 +186,8 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 	})
 
 	r.Post("/api/forwards/{id}/toggle", func(w http.ResponseWriter, req *http.Request) {
+		mutation.Lock()
+		defer mutation.Unlock()
 		id := chi.URLParam(req, "id")
 		var enabled bool
 		var previousEnabled bool
@@ -199,7 +210,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 			api.Fail(w, 500, "保存配置失败")
 			return
 		}
-		if reloadErr := svc.Reload(); reloadErr != nil {
+		if reloadErr := svc.ReloadRule(id); reloadErr != nil {
 			rollbackErr := cfg.Update(func(c *config.Config) error {
 				for i := range c.Forwards {
 					if c.Forwards[i].ID == id {

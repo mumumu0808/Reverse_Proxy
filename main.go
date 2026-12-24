@@ -30,6 +30,7 @@ import (
 	"andey-proxy/internal/logcenter"
 	"andey-proxy/internal/metrics"
 	"andey-proxy/internal/notify"
+	"andey-proxy/internal/privilege"
 	"andey-proxy/internal/tunnel"
 	"andey-proxy/internal/upgrade"
 	"andey-proxy/internal/webproxy"
@@ -77,6 +78,10 @@ func main() {
 	}
 	defer instanceLock.Close()
 
+	if !*resetTOTP {
+		upgrade.GuardBoot(version, abs)
+	}
+
 	cfg, err := config.Load(abs)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
@@ -101,6 +106,9 @@ func main() {
 		}
 		fmt.Fprintln(os.Stderr, "Google Authenticator 已关闭；请重新启动 andey-proxy")
 		return
+	}
+	if err := privilege.NoNewPrivileges(); err != nil {
+		log.Printf("限制子进程提权失败（不影响运行）: %v", err)
 	}
 	// 供 LuCI 只读界面读取版本（替代原 fs.exec -v 方案，只读账号无需 exec 授权）
 	if err := os.WriteFile(filepath.Join(abs, "version"), []byte(version+"\n"), 0o644); err != nil {
@@ -142,6 +150,7 @@ func main() {
 		log.Fatalf("初始化日志中心失败: %v", err)
 	}
 	defer logs.Close()
+	logs.SetAccessMemoryOnly(cfg.Settings.AccessLogMemoryOnly)
 	logcenter.SetDefault(logs)
 	// Center 会先统一脱敏，再写 stderr 和磁盘，避免标准日志旁路泄露凭据。
 	log.SetOutput(logs)
@@ -174,16 +183,18 @@ func main() {
 	fwdSvc.FW = fwMgr
 
 	acmeMgr.Start()
+	resumeFirewall := fwMgr.Pause()
 	webSvc.Start()
 	fwdSvc.Start()
+	resumeFirewall()
 	if err := protection.Trap.Reload(); err != nil {
 		log.Printf("启动TCP诱捕失败: %v", err)
 	}
 	ddnsWorker.Start()
 	tunnelMgr.Start()
-	updateMgr.MarkStarted()
 
 	apiSrv := api.NewServer(cfg, !*allowHTTP)
+	apiSrv.SetCertificateBackup(acmeMgr)
 	apiSrv.SetConfigRestoreGuard(tunnelMgr.LockForRestore)
 	// 备份导入后的热重载：webproxy/forward/acme 显式 Reload，DDNS worker 重排任务。
 	// 任一服务重载失败时返回给调用方：配置已落盘，但运行态仍是旧配置，
@@ -191,6 +202,10 @@ func main() {
 	apiSrv.SetConfigRestore(version, func() []string {
 		protection.Trap.Stop()
 		metricSampler.ConfigurePersistence()
+		cfg.RLock()
+		memoryOnly := cfg.Settings.AccessLogMemoryOnly
+		cfg.RUnlock()
+		logs.SetAccessMemoryOnly(memoryOnly)
 		var warnings []string
 		record := func(what string, err error) {
 			if err == nil {
@@ -266,9 +281,14 @@ func main() {
 		}
 	}()
 
+	// 新版本须持续运行一段时间才算更新成功；期间崩溃由 GuardBoot 计数并回退。
+	confirmUpdate := time.AfterFunc(upgrade.BootConfirmDelay, updateMgr.MarkStarted)
+
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	confirmUpdate.Stop()
+	updateMgr.NoteCleanStop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

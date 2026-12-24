@@ -103,6 +103,7 @@ make_run() {
   mkdir -p "$root/payload"
   cp "$WORK/bin_$suffix" "$root/payload/andey-proxy"
   cp package/openwrt/files/andey-proxy.init "$root/payload/andey-proxy.init"
+  cp package/systemd/andey-proxy.service "$root/payload/andey-proxy.service"
 
   # LuCI 界面（菜单/ACL/设置页/翻译）也打进 .run：ImmortalWrt 25.12 起包管理器
   # 换成 apk，.ipk 装不上，只能走 .run；而用户期望服务菜单里有入口。
@@ -224,6 +225,8 @@ UNEOF
 
 for t in "${TARGETS[@]}"; do
   IFS='|' read -r suffix goarch goarm gomips <<< "$t"
+  # RELEASE_ONLY=x86_64 只构建单一架构，供 CI 的安装测试使用。
+  [ -z "${RELEASE_ONLY:-}" ] || [ "$RELEASE_ONLY" = "$suffix" ] || continue
   build_binary "$suffix" "$goarch" "$goarm" "$gomips"
   make_run "$suffix" "$goarch"
 done

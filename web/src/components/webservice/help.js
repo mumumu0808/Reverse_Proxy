@@ -27,6 +27,10 @@ export const webHelp = {
     '开启后允许上传、覆盖、移动和删除目录内的文件，必须配置认证；关闭时只允许读取。',
     'Allow uploads, overwrites, moves and deletes inside the directory. Authentication is required. Off allows reading only.'
   ],
+  cgiRunAs: [
+    '脚本以无特权账号运行，即使脚本有漏洞也无法修改系统。目录与入口文件须允许其他用户读取和执行；脚本需要修改系统设置时才选择与服务相同。',
+    'Run the script as an unprivileged account, so a flaw in it cannot modify the system. The directory and entry file must be readable and executable by other users. Use the service identity only when the script has to change system settings.'
+  ],
   cors: [
     '允许指定来源的浏览器网页跨域读取服务响应。它不是用户认证或 IP 防护；来源填写完整的协议、域名及端口。',
     'Allow browser pages from selected origins to read cross-origin responses. This is not authentication or IP protection. Use a full scheme, hostname and port.'

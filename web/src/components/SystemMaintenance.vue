@@ -58,6 +58,9 @@
         }}</el-button
         ><el-tag v-if="updateStatus.state && updateStatus.state !== 'idle'">{{ statusText }}</el-tag>
       </div>
+      <p v-if="updateStatus.error || updateStatus.note" class="muted update-note">
+        {{ updateStatus.error || updateStatus.note }}
+      </p>
     </el-card>
 
     <el-card>
@@ -387,6 +390,10 @@ onMounted(() => {
   gap: 10px;
   flex-wrap: wrap;
   margin-top: 16px;
+}
+.update-note {
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
   .update-grid {

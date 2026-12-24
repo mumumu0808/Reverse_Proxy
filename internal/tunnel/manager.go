@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"andey-proxy/internal/config"
+	"andey-proxy/internal/diskspace"
 	"andey-proxy/internal/logcenter"
 	"andey-proxy/internal/webproxy"
 )
@@ -42,7 +43,7 @@ type Manager struct {
 
 func NewManager(cfg *config.Config, web *webproxy.Service, adminPort int) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{cfg: cfg, web: web, ctx: ctx, cancel: cancel, workers: make(map[string]*worker), clientFactory: newCloudClient, runtime: func() Runtime { return detectManagedRuntime(cfg.Dir()) }, verifyBinary: verifyRuntimeBinary, freeSpace: runtimeFreeSpace, releases: newReleaseCatalog(), adminPort: adminPort}
+	return &Manager{cfg: cfg, web: web, ctx: ctx, cancel: cancel, workers: make(map[string]*worker), clientFactory: newCloudClient, runtime: func() Runtime { return detectManagedRuntime(cfg.Dir()) }, verifyBinary: verifyRuntimeBinary, freeSpace: diskspace.Free, releases: newReleaseCatalog(), adminPort: adminPort}
 }
 
 func (m *Manager) Start() {

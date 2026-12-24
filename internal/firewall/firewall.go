@@ -44,6 +44,7 @@ type Manager struct {
 	scanned bool                       // 是否已从 uci show 重建 added
 	// pendingCommit 上次 uci commit 未成功，下次 reconcile 必须重试提交。
 	pendingCommit bool
+	paused        bool // 见 Pause
 
 	detectOnce sync.Once
 	detected   bool
@@ -92,6 +93,25 @@ func realExec(name string, args ...string) (string, error) {
 	return string(out), nil
 }
 
+// Pause 暂停写入 UCI，直到调用返回的函数后一次性同步。启动时各来源先后上报，
+// 逐个同步会把尚未上报来源的既有规则先删除再添加，造成端口短暂不通。
+func (m *Manager) Pause() (resume func()) {
+	m.mu.Lock()
+	m.paused = true
+	m.mu.Unlock()
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.paused = false
+		if !m.IsOpenWrt() {
+			return
+		}
+		if err := m.reconcileLocked(); err != nil {
+			log.Printf("[firewall] 同步防火墙规则失败: %v", err)
+		}
+	}
+}
+
 // SetDesiredFrom 上报某个来源当前期望放行的完整规则集合，
 // Manager 合并所有来源后与已写入的规则对比，增量 add/del。
 // 非 OpenWrt 环境下仅记录期望集合，不执行任何命令。
@@ -112,6 +132,9 @@ func (m *Manager) SetDesiredFrom(source string, rules []Rule) {
 		if len(byKey) > 0 {
 			log.Printf("[firewall] 非 OpenWrt 环境，跳过来源 %s 的 %d 条放行规则", source, len(byKey))
 		}
+		return
+	}
+	if m.paused {
 		return
 	}
 	if err := m.reconcileLocked(); err != nil {
@@ -135,11 +158,12 @@ func (m *Manager) Rules() []Rule {
 // 调用方须持有 m.mu。批量变更只 commit + reload 一次。
 func (m *Manager) reconcileLocked() error {
 	if !m.scanned {
-		m.scanned = true
+		// 扫描失败时不能按空集合继续：会重复添加已有规则，并留下无法清理的旧规则。
+		// 保持未扫描状态，下次同步时重试。
 		if err := m.scanLocked(); err != nil {
-			// 扫描失败不阻断：按空集合继续，已有规则会按名重复添加的概率极低
-			log.Printf("[firewall] 扫描已有规则失败: %v", err)
+			return fmt.Errorf("扫描已有规则: %w", err)
 		}
+		m.scanned = true
 	}
 
 	desired := make(map[string]Rule)

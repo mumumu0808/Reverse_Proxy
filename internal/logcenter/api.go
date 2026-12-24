@@ -103,6 +103,32 @@ func RegisterRoutes(r chi.Router, c *Center, cfg *config.Config) {
 			}
 		}
 	})
+	r.Get("/api/logs/settings", func(w http.ResponseWriter, _ *http.Request) {
+		api.OK(w, map[string]bool{"accessMemoryOnly": c.AccessMemoryOnly()})
+	})
+	r.Post("/api/logs/settings", func(w http.ResponseWriter, req *http.Request) {
+		var body struct {
+			AccessMemoryOnly bool `json:"accessMemoryOnly"`
+		}
+		if err := api.DecodeBody(req, &body); err != nil {
+			api.FailDecode(w, err, "请求格式错误")
+			return
+		}
+		if err := cfg.Update(func(cfg *config.Config) error {
+			cfg.Settings.AccessLogMemoryOnly = body.AccessMemoryOnly
+			return nil
+		}); err != nil {
+			api.Fail(w, 500, "保存失败")
+			return
+		}
+		c.SetAccessMemoryOnly(body.AccessMemoryOnly)
+		place := "磁盘"
+		if body.AccessMemoryOnly {
+			place = "内存"
+		}
+		c.Add(Entry{Level: "info", Source: "security", Message: "管理员已将访问日志的保存位置改为" + place})
+		api.OK(w, body)
+	})
 	r.Post("/api/logs/clear", func(w http.ResponseWriter, req *http.Request) {
 		var body struct {
 			Password string `json:"password"`

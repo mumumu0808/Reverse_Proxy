@@ -45,6 +45,7 @@ func (h *siteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK, ss: h.ss}
 	h.ss.beginSiteStats()
+	defer limitBodyDrain(w, r, r.ContentLength)
 	defer func() {
 		ruleID := h.ss.siteSnapshot().ID
 		if sw.matchedRuleID != "" {
@@ -138,7 +139,7 @@ func (ss *siteServer) ruleMatchMiddleware() middleware {
 				return
 			}
 			if sw, ok := w.(*statusWriter); ok {
-				sw.matchedRuleID = rule.ID
+				sw.matchedRuleID, sw.matchedRule = rule.ID, rule
 			}
 			if !matchedEarlier {
 				ss.beginRuleStats(rule.ID)
@@ -195,7 +196,7 @@ func (ss *siteServer) guardMiddleware() middleware {
 			if corsPreflight(r, rule.CORS) {
 				guardRule.BasicAuth = false
 			}
-			if !checkRuleGuard(w, r, &guardRule, ss.logs, ss.ipGuardFor(rule)) {
+			if !checkRuleGuard(w, r, &guardRule, ss.logs, ss.authLimiter, ss.ipGuardFor(rule)) {
 				if !ss.ipGuardFor(rule).Allow(clientIP(r)) {
 					ss.protection.RecordRejection(clientIP(r), "web", rule.ID, "本地IP名单拒绝")
 				} else if !guard.AllowUA(rule.UAListMode, rule.UAList, r.UserAgent()) {
@@ -220,6 +221,7 @@ func (d *ruleDispatch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rule := matchedRule(r)
 	switch rule.Type {
 	case "reverse":
+		guardStalledBody(w, r)
 		if rule.MaxRequestBodyMiB > 0 {
 			limit := int64(rule.MaxRequestBodyMiB) << 20
 			if r.ContentLength > limit {
@@ -392,8 +394,9 @@ type statusWriter struct {
 	http.ResponseWriter
 	status        int
 	wrote         bool
-	bytes         int64  // 累计写出的响应体字节数
-	matchedRuleID string // 命中的子规则 ID（ruleMatchMiddleware 记录，供统计/日志使用）
+	bytes         int64           // 累计写出的响应体字节数
+	matchedRuleID string          // 命中的子规则 ID（ruleMatchMiddleware 记录，供统计/日志使用）
+	matchedRule   *config.SubRule // 命中规则的快照，用于规则变更后识别失效的升级连接
 	ss            *siteServer
 }
 
@@ -431,8 +434,14 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	// 登记 hijacked 连接（WebSocket 反代升级等），站点停止时可统一关闭；
 	// 包装 Close 钩子，连接关闭时自动从登记表移除。
 	if w.ss != nil {
-		conn = &trackedConn{Conn: conn, ss: w.ss}
-		w.ss.hijacked.Store(conn, struct{}{})
+		tracked := &trackedConn{Conn: conn, ss: w.ss, rule: w.matchedRule}
+		w.ss.hijacked.Store(tracked, struct{}{})
+		// 登记后再核对一次：升级期间规则可能已变更，而 updateSite 尚未看到本连接。
+		if w.ss.streamRevoked(tracked) {
+			_ = tracked.Close()
+			return nil, nil, errors.New("规则已变更，拒绝升级连接")
+		}
+		conn = tracked
 	}
 	return conn, rw, nil
 }
@@ -456,7 +465,7 @@ func (ss *siteServer) globalProtectionMiddleware() middleware {
 			r = r.WithContext(context.WithValue(r.Context(), ruleSnapshotKey{}, ruleSnapshot{rule}))
 			if rule != nil {
 				if sw, ok := w.(*statusWriter); ok {
-					sw.matchedRuleID = rule.ID
+					sw.matchedRuleID, sw.matchedRule = rule.ID, rule
 				}
 				ss.beginRuleStats(rule.ID)
 			}

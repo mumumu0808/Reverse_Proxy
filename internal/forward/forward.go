@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
+	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,6 +104,25 @@ func (s *Service) Stop() {
 // Reload 按当前配置重算运行状态（配置变更后调用）。
 // 有规则监听启动失败时返回聚合错误（如端口被占用），调用方可据此回滚配置。
 func (s *Service) Reload() error {
+	var errs []string
+	for _, err := range s.reload() {
+		errs = append(errs, err.Error())
+	}
+	if len(errs) > 0 {
+		sort.Strings(errs)
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// ReloadRule 与 Reload 同样重算全部规则，但只返回指定规则自身的启动错误，
+// 其他规则的既有故障不应让本次修改被回滚（其状态由 RuleStatus 反映）。
+func (s *Service) ReloadRule(id string) error {
+	return s.reload()[id]
+}
+
+// reload 重算运行状态并返回各规则的启动错误（规则 ID → 错误）。
+func (s *Service) reload() map[string]error {
 	s.cfg.RLock()
 	rules := append([]config.ForwardRule(nil), s.cfg.Forwards...)
 	s.cfg.RUnlock()
@@ -124,23 +146,20 @@ func (s *Service) Reload() error {
 	for _, runner := range stopped {
 		<-runner.done
 	}
-	var errs []string
+	errs := make(map[string]error)
 	s.mu.Lock()
 	for _, rule := range rules {
 		if rule.Enabled {
 			if _, ok := s.running[rule.ID]; !ok {
 				if err := s.startRuleLocked(rule); err != nil {
-					errs = append(errs, fmt.Sprintf("规则 %q: %v", rule.Name, err))
+					errs[rule.ID] = fmt.Errorf("规则 %q: %w", rule.Name, err)
 				}
 			}
 		}
 	}
 	s.mu.Unlock()
 	s.syncFirewall()
-	if len(errs) > 0 {
-		return errors.New(strings.Join(errs, "; "))
-	}
-	return nil
+	return errs
 }
 
 // syncFirewall 按当前配置向防火墙管理器上报 forward 来源的期望放行集合：
@@ -279,16 +298,56 @@ func idleTimeout(rule config.ForwardRule) time.Duration {
 	return 600 * time.Second
 }
 
-// idleConn 包装连接读侧：每次 Read 前刷新读 deadline，实现空闲超时。
-// 两个方向各自包装，并发 SetReadDeadline 是安全的。
-type idleConn struct {
-	net.Conn
+// connActivity 记录一条转发连接最近一次收发数据的时间，由两个方向共享：
+// 只要任一方向仍在传输，连接就不算空闲（否则单向下载会被误断）。
+type connActivity struct {
 	timeout time.Duration
+	start   time.Time    // 单调时钟基准，避免系统校时影响空闲判断
+	last    atomic.Int64 // 距 start 的纳秒数
+}
+
+func newConnActivity(timeout time.Duration) *connActivity {
+	return &connActivity{timeout: timeout, start: time.Now()}
+}
+
+func (a *connActivity) touch() { a.last.Store(int64(time.Since(a.start))) }
+
+// remaining 返回距离空闲超时的剩余时间，<=0 表示已空闲超时。
+func (a *connActivity) remaining() time.Duration {
+	return a.timeout - (time.Since(a.start) - time.Duration(a.last.Load()))
+}
+
+// idleConn 包装连接，读写成功时刷新共享活动时间；读超时后若另一方向仍活跃则继续等待。
+// 刻意不实现 ReaderFrom/WriterTo，保证 io.Copy 逐块经过此处。
+type idleConn struct {
+	conn     net.Conn
+	activity *connActivity
 }
 
 func (c *idleConn) Read(p []byte) (int, error) {
-	c.Conn.SetReadDeadline(time.Now().Add(c.timeout))
-	return c.Conn.Read(p)
+	for {
+		wait := c.activity.remaining()
+		if wait <= 0 {
+			return 0, os.ErrDeadlineExceeded
+		}
+		c.conn.SetReadDeadline(time.Now().Add(wait))
+		n, err := c.conn.Read(p)
+		if n > 0 {
+			c.activity.touch()
+		}
+		if n == 0 && errors.Is(err, os.ErrDeadlineExceeded) {
+			continue
+		}
+		return n, err
+	}
+}
+
+func (c *idleConn) Write(p []byte) (int, error) {
+	n, err := c.conn.Write(p)
+	if n > 0 {
+		c.activity.touch()
+	}
+	return n, err
 }
 
 func (s *Service) serveTCP(ctx context.Context, rule config.ForwardRule, ln net.Listener) {
@@ -342,19 +401,18 @@ func (s *Service) handleTCPConn(ctx context.Context, rule config.ForwardRule, sr
 		s.noteReject(rule, srcIP)
 		return
 	}
-	target := pickTarget(rule.Targets)
-	dst, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
-	if err != nil {
-		s.noteDialFail(rule, target, err)
+	dst, target := s.dialTarget(ctx, rule)
+	if dst == nil {
 		return
 	}
 	defer dst.Close()
 	s.noteConn(rule, srcIP, target, false)
 
-	timeout := idleTimeout(rule)
+	activity := newConnActivity(idleTimeout(rule))
+	client, backend := &idleConn{src, activity}, &idleConn{dst, activity}
 	done := make(chan struct{}, 2)
 	go func() {
-		n, _ := io.Copy(dst, &idleConn{Conn: src, timeout: timeout})
+		n, _ := io.Copy(backend, client)
 		s.noteBytes(rule.ID, n, 0)
 		// 客户端半关闭（shutdown WR）时向目标传递 EOF，让对端读完请求后完整回写
 		if tc, ok := dst.(*net.TCPConn); ok {
@@ -363,7 +421,7 @@ func (s *Service) handleTCPConn(ctx context.Context, rule config.ForwardRule, sr
 		done <- struct{}{}
 	}()
 	go func() {
-		n, _ := io.Copy(src, &idleConn{Conn: dst, timeout: timeout})
+		n, _ := io.Copy(client, backend)
 		s.noteBytes(rule.ID, 0, n)
 		if tc, ok := src.(*net.TCPConn); ok {
 			tc.CloseWrite()
@@ -372,16 +430,24 @@ func (s *Service) handleTCPConn(ctx context.Context, rule config.ForwardRule, sr
 	}()
 	select {
 	case <-done:
-		// 一侧 copy 结束：等待另一方向完成（半关闭场景）。兜底超时沿用规则空闲
-		// 超时（默认 600s）而不是固定 30s：客户端半关闭后后端仍需较长时间写完
-		// 大响应或长轮询时，固定 30s 会把响应截断。用可停止的 Timer 而非
-		// time.After，避免每个连接都留下一个 30s 的定时器对象。
-		fallback := time.NewTimer(timeout)
+		// 一侧 copy 结束：等待另一方向完成（半关闭场景）。仍在传输的响应不设总时限，
+		// 仅当连接空闲满规则超时才兜底关闭（覆盖对端停止读取、写入阻塞的情况）。
+		// 用可停止的 Timer 而非 time.After，避免遗留定时器对象。
+		fallback := time.NewTimer(activity.remaining())
 		defer fallback.Stop()
-		select {
-		case <-done:
-		case <-ctx.Done():
-		case <-fallback.C:
+		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-fallback.C:
+				wait := activity.remaining()
+				if wait <= 0 {
+					return
+				}
+				fallback.Reset(wait)
+			}
 		}
 	case <-ctx.Done():
 	}
@@ -398,6 +464,8 @@ type udpSession struct {
 func (s *Service) serveUDP(ctx context.Context, rule config.ForwardRule, ln *net.UDPConn) {
 	matcher := guard.CompileIP(rule.IPListMode, rule.IPList)
 	go func() { <-ctx.Done(); ln.Close() }()
+
+	resolver := newUDPResolver(ctx, rule.Targets)
 
 	// 会话表：客户端地址 -> 目标连接
 	sessions := make(map[string]*udpSession)
@@ -496,7 +564,7 @@ func (s *Service) serveUDP(ctx context.Context, rule config.ForwardRule, ln *net
 				continue
 			}
 			target := pickTarget(rule.Targets)
-			taddr, err := net.ResolveUDPAddr("udp", target)
+			taddr, err := resolver.lookup(target)
 			if err != nil {
 				<-s.udpSlots
 				mu.Unlock()
@@ -551,6 +619,28 @@ func (s *Service) udpReplyLoop(ctx context.Context, ruleID string, ln *net.UDPCo
 			s.noteBytes(ruleID, 0, int64(n))
 		}
 	}
+}
+
+// dialTarget 从随机目标开始依次尝试，单个目标故障时切换到下一个；全部失败返回 nil。
+// 此时尚未转发任何数据，重试不会造成重复请求。
+func (s *Service) dialTarget(ctx context.Context, rule config.ForwardRule) (net.Conn, string) {
+	n := len(rule.Targets)
+	if n == 0 {
+		return nil, ""
+	}
+	start := rand.IntN(n)
+	for i := range n {
+		target := rule.Targets[(start+i)%n]
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
+		if err == nil {
+			return conn, target
+		}
+		if ctx.Err() != nil {
+			return nil, ""
+		}
+		s.noteDialFail(rule, target, err)
+	}
+	return nil, ""
 }
 
 // pickTarget 随机取一个目标（简单负载均衡）。

@@ -145,11 +145,24 @@
                 :max="60"
                 controls-position="right"
             /></el-form-item>
+            <el-form-item :label="locale.startsWith('zh') ? '执行身份' : 'Run as'"
+              ><el-select v-model="ruleDialog.form.cgiRunAs" :empty-values="[null, undefined]" style="width: 280px"
+                ><el-option
+                  value="nobody"
+                  :label="
+                    locale.startsWith('zh') ? '低权限账号 nobody（推荐）' : 'Unprivileged user nobody (recommended)'
+                  " /><el-option
+                  value=""
+                  :label="
+                    locale.startsWith('zh') ? '与服务相同（通常为 root）' : 'Same as the service (usually root)'
+                  " /></el-select
+              ><HelpHint :label="locale.startsWith('zh') ? '查看说明' : 'Help'" :text="helpText(locale, 'cgiRunAs')"
+            /></el-form-item>
             <p class="editor-note">
               {{
                 locale.startsWith('zh')
-                  ? '须配置认证。仅执行指定目录内的固定可执行文件；以服务进程权限运行，请使用可信脚本。最多4个并行进程，输入/输出各8MiB，不支持CGI流式响应。'
-                  : 'Authentication is required. Runs only the fixed executable inside the configured directory, with service-process privileges. Use trusted scripts. Up to 4 concurrent processes, 8 MiB input/output each; CGI streaming is unavailable.'
+                  ? '须配置认证。仅执行指定目录内的固定可执行文件；请使用可信脚本。最多4个并行进程，输入/输出各8MiB，不支持CGI流式响应。'
+                  : 'Authentication is required. Runs only the fixed executable inside the configured directory. Use trusted scripts. Up to 4 concurrent processes, 8 MiB input/output each; CGI streaming is unavailable.'
               }}
             </p>
           </template>
@@ -564,6 +577,7 @@ const emptyRule = () => ({
   webdavWritable: false,
   cgiEntry: '',
   cgiTimeoutSeconds: 15,
+  cgiRunAs: 'nobody',
   preserveHost: false,
   autoProxyHeaders: true,
   skipBackendTlsVerify: false,
@@ -708,6 +722,8 @@ function open(row, index = -1) {
         webdavWritable: !!row.webdavWritable,
         cgiEntry: row.cgiEntry || '',
         cgiTimeoutSeconds: row.cgiTimeoutSeconds || 15,
+        // 既有 CGI 规则保持原来的身份；其他类型改成 CGI 时使用低权限默认值。
+        cgiRunAs: row.type === 'cgi' ? row.cgiRunAs || '' : 'nobody',
         preserveHost: !!row.preserveHost,
         autoProxyHeaders: row.autoProxyHeaders !== false,
         skipBackendTlsVerify: !!row.skipBackendTlsVerify,
@@ -884,6 +900,7 @@ async function confirmRule() {
     webdavWritable: f.type === 'webdav' && f.webdavWritable,
     cgiEntry: f.type === 'cgi' ? f.cgiEntry.trim() : '',
     cgiTimeoutSeconds: f.type === 'cgi' ? f.cgiTimeoutSeconds : 0,
+    cgiRunAs: f.type === 'cgi' ? f.cgiRunAs : '',
     headers,
     preserveHost: f.preserveHost,
     autoProxyHeaders: f.autoProxyHeaders,

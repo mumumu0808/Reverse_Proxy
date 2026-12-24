@@ -48,9 +48,51 @@ type accessAttempt struct {
 	count int
 }
 type accessRuntime struct {
-	mu       sync.Mutex
-	sessions map[string]AccessSession
-	attempts map[string]accessAttempt
+	mu        sync.Mutex
+	sessions  map[string]AccessSession
+	byClient  map[string]map[string]struct{} // “安全组|IP” → 会话 ID，避免逐请求扫描全部会话
+	attempts  map[string]accessAttempt
+	lastPrune time.Time
+
+	snapshotMu  sync.Mutex
+	snapshotGen uint64
+	snapshots   map[string]accessGroupSnapshot
+}
+
+// accessGroupSnapshot 是某一配置代次下的安全组视图，内容只读。
+type accessGroupSnapshot struct {
+	group       config.AccessGroup
+	users       []config.AccessUser
+	fingerprint string
+	ok          bool
+}
+
+// accessPruneInterval 热路径清理过期会话的最短间隔；命中时另行检查到期时间。
+const accessPruneInterval = time.Second
+
+func accessClientKey(group, ip string) string { return group + "|" + ip }
+
+func (a *accessRuntime) putLocked(s AccessSession) {
+	a.initLocked()
+	a.sessions[s.ID] = s
+	key := accessClientKey(s.GroupID, s.IP)
+	if a.byClient[key] == nil {
+		a.byClient[key] = map[string]struct{}{}
+	}
+	a.byClient[key][s.ID] = struct{}{}
+}
+
+func (a *accessRuntime) removeLocked(id string) {
+	s, ok := a.sessions[id]
+	if !ok {
+		return
+	}
+	delete(a.sessions, id)
+	key := accessClientKey(s.GroupID, s.IP)
+	delete(a.byClient[key], id)
+	if len(a.byClient[key]) == 0 {
+		delete(a.byClient, key)
+	}
 }
 
 func (e *Engine) accessSnapshot(id string) (config.AccessGroup, []config.AccessUser, string, bool) {
@@ -59,6 +101,25 @@ func (e *Engine) accessSnapshot(id string) (config.AccessGroup, []config.AccessU
 	}
 	e.cfg.RLock()
 	defer e.cfg.RUnlock()
+	// 持有读锁期间配置与代次不会变化，可安全复用同一代次的结果。
+	a, gen := &e.access, e.cfg.Generation()
+	a.snapshotMu.Lock()
+	defer a.snapshotMu.Unlock()
+	if a.snapshots == nil || a.snapshotGen != gen {
+		a.snapshots, a.snapshotGen = map[string]accessGroupSnapshot{}, gen
+	}
+	v, cached := a.snapshots[id]
+	if !cached {
+		v.group, v.users, v.fingerprint, v.ok = e.buildAccessSnapshot(id)
+		if v.group.ID != "" { // 不缓存不存在的 ID，缓存大小以安全组数量为界
+			a.snapshots[id] = v
+		}
+	}
+	return v.group, v.users, v.fingerprint, v.ok
+}
+
+// buildAccessSnapshot 计算安全组视图与指纹，调用方须持有配置读锁。
+func (e *Engine) buildAccessSnapshot(id string) (config.AccessGroup, []config.AccessUser, string, bool) {
 	var group config.AccessGroup
 	found := false
 	for _, g := range e.cfg.AccessGroups {
@@ -92,15 +153,19 @@ func (a *accessRuntime) initLocked() {
 	if a.sessions == nil {
 		a.sessions = map[string]AccessSession{}
 	}
+	if a.byClient == nil {
+		a.byClient = map[string]map[string]struct{}{}
+	}
 	if a.attempts == nil {
 		a.attempts = map[string]accessAttempt{}
 	}
 }
 func (a *accessRuntime) pruneLocked(now time.Time) {
 	a.initLocked()
+	a.lastPrune = now
 	for id, s := range a.sessions {
 		if !s.ExpiresAt.After(now) {
-			delete(a.sessions, id)
+			a.removeLocked(id)
 		}
 	}
 	for key, v := range a.attempts {
@@ -112,16 +177,14 @@ func (a *accessRuntime) pruneLocked(now time.Time) {
 func (e *Engine) matchingSession(group config.AccessGroup, fingerprint, ip, host, entity, source string, token, credentials [32]byte) (AccessSession, bool) {
 	e.access.mu.Lock()
 	defer e.access.mu.Unlock()
-	e.access.pruneLocked(time.Now())
-	for id, s := range e.access.sessions {
-		if s.GroupID != group.ID {
-			continue
-		}
-		if s.fingerprint != fingerprint {
-			delete(e.access.sessions, id)
-			continue
-		}
-		if s.IP != ip {
+	now := time.Now()
+	if now.Sub(e.access.lastPrune) >= accessPruneInterval {
+		e.access.pruneLocked(now)
+	}
+	for id := range e.access.byClient[accessClientKey(group.ID, ip)] {
+		s := e.access.sessions[id]
+		if s.fingerprint != fingerprint || !s.ExpiresAt.After(now) {
+			e.access.removeLocked(id)
 			continue
 		}
 		scope := s.Source == source && s.EntityID == entity && s.Host == host
@@ -146,9 +209,9 @@ func (e *Engine) storeAccessSession(s AccessSession) {
 				oldest = existing
 			}
 		}
-		delete(e.access.sessions, oldest.ID)
+		e.access.removeLocked(oldest.ID)
 	}
-	e.access.sessions[s.ID] = s
+	e.access.putLocked(s)
 }
 func (e *Engine) attemptAccess(group, ip string) bool {
 	e.access.mu.Lock()
@@ -318,7 +381,7 @@ func (e *Engine) AccessSessions() []AccessSession {
 }
 func (e *Engine) RevokeAccessSession(id string) {
 	e.access.mu.Lock()
-	delete(e.access.sessions, id)
+	e.access.removeLocked(id)
 	e.access.mu.Unlock()
 }
 func (e *Engine) AddAccessGrant(s AccessSession) error {

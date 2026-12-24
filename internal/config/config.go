@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -82,6 +83,7 @@ type SubRule struct {
 	WebDAVWritable    bool              `json:"webdavWritable,omitempty"`
 	CGIEntry          string            `json:"cgiEntry,omitempty"`
 	CGITimeoutSeconds int               `json:"cgiTimeoutSeconds,omitempty"`
+	CGIRunAs          string            `json:"cgiRunAs,omitempty"` // 空=沿用服务身份；nobody=低权限账号
 	AccessGroupID     string            `json:"accessGroupId,omitempty"`
 	ResponseHeaders   map[string]string `json:"responseHeaders,omitempty"`
 	PathRewritePrefix string            `json:"pathRewritePrefix,omitempty"`
@@ -162,15 +164,17 @@ type ForwardRule struct {
 
 // Settings 全局设置。
 type Settings struct {
-	MetricsHistory     bool                 `json:"metricsHistory,omitempty"`
-	AdminUser          string               `json:"adminUser"`
-	AdminPassHash      string               `json:"adminPassHash"` // bcrypt
-	AdminPort          int                  `json:"adminPort"`
-	MustChangePassword bool                 `json:"mustChangePassword,omitempty"`
-	TOTPEnabled        bool                 `json:"totpEnabled,omitempty"`
-	TOTPSecret         string               `json:"totpSecret,omitempty"`
-	TOTPRecoveryHashes []string             `json:"totpRecoveryHashes,omitempty"`
-	Notifications      NotificationSettings `json:"notifications,omitempty"`
+	MetricsHistory bool `json:"metricsHistory,omitempty"`
+	// AccessLogMemoryOnly 让访问日志只留在内存，减少路由器闪存写入；默认落盘。
+	AccessLogMemoryOnly bool                 `json:"accessLogMemoryOnly,omitempty"`
+	AdminUser           string               `json:"adminUser"`
+	AdminPassHash       string               `json:"adminPassHash"` // bcrypt
+	AdminPort           int                  `json:"adminPort"`
+	MustChangePassword  bool                 `json:"mustChangePassword,omitempty"`
+	TOTPEnabled         bool                 `json:"totpEnabled,omitempty"`
+	TOTPSecret          string               `json:"totpSecret,omitempty"`
+	TOTPRecoveryHashes  []string             `json:"totpRecoveryHashes,omitempty"`
+	Notifications       NotificationSettings `json:"notifications,omitempty"`
 }
 
 // NotificationSettings 保存通知中心的全局订阅范围与各渠道配置。
@@ -213,6 +217,8 @@ type Config struct {
 	key       []byte
 	persisted []byte
 	state     *StateStore
+	// generation 随每次可能的修改递增，供热路径判断派生缓存是否失效。
+	generation atomic.Uint64
 }
 
 // ensureConfigDir 校验（必要时创建）配置目录，返回目录是否为本次新建。
@@ -346,8 +352,8 @@ func Load(dir string) (*Config, error) {
 func (c *Config) Save() error {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.Lock()
+	defer c.Unlock()
 	plain, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -365,8 +371,8 @@ func (c *Config) Save() error {
 func (c *Config) Update(fn func(*Config) error) error {
 	c.saveMu.Lock()
 	defer c.saveMu.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.Lock()
+	defer c.Unlock()
 	before, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -508,7 +514,10 @@ func (c *Config) Restore(plain []byte) error {
 func (c *Config) RLock()   { c.mu.RLock() }
 func (c *Config) RUnlock() { c.mu.RUnlock() }
 func (c *Config) Lock()    { c.mu.Lock() }
-func (c *Config) Unlock()  { c.mu.Unlock() }
+func (c *Config) Unlock()  { c.generation.Add(1); c.mu.Unlock() }
+
+// Generation 返回配置的修改代次。须在持有读锁时与配置字段一并读取，二者才一致。
+func (c *Config) Generation() uint64 { return c.generation.Load() }
 
 func (r SubRule) ProxyHeadersEnabled() bool {
 	return r.AutoProxyHeaders == nil || *r.AutoProxyHeaders
