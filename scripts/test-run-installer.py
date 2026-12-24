@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix='andey-installer-test-') as scratch:
     (tools / 'id').chmod(0o755)
     systemctl = tools / 'systemctl'
 
-    def install(name, manager, existing=None, recorded=None, start_fails=False):
+    def install(name, manager, existing=None, recorded=None, start_fails=False, tools_override=None):
         """Install into a scratch root; return its path and the installer output."""
         system = folder / name
         for path in ('usr/bin', 'etc/ssl/certs', 'etc/init.d', 'etc/systemd/system', 'tmp', 'sbin', 'run/systemd/system',
@@ -202,10 +202,14 @@ with tempfile.TemporaryDirectory(prefix='andey-installer-test-') as scratch:
             text = re.sub(r'(?<![\w}"])' + re.escape(path), lambda m: str(system) + path, text)
         # Init scripts need OpenWrt's rc.common, so only their exit status is stubbed.
         text = re.sub(r'(?m)^(\s*(?:if )?)\S*/etc/init\.d/\$BIN_NAME (status|stop|enable|start)', r'\1true', text)
+        for tool, script in (tools_override or {}).items():
+            (system / 'tools').mkdir(exist_ok=True)
+            (system / 'tools' / tool).write_text(script)
+            (system / 'tools' / tool).chmod(0o755)
         result = subprocess.run(['/bin/sh', str(package(name + '.run', build_payload(support), header_text=text))],
-                                env=env, text=True, errors='replace', capture_output=True)
+                                env=dict(env, PATH='%s:%s' % (system / 'tools', tools)), text=True, errors='replace', capture_output=True)
         output = result.stdout + result.stderr
-        assert (result.returncode != 0) == start_fails, output
+        assert (result.returncode != 0) == (start_fails or bool(tools_override)), output
         return system, output
 
     UNIT, INIT = 'etc/systemd/system/andey-proxy.service', 'etc/init.d/andey-proxy'
@@ -235,6 +239,16 @@ with tempfile.TemporaryDirectory(prefix='andey-installer-test-') as scratch:
     assert (system / UNIT).read_bytes() == recorded['andey-proxy.service'], output
     listing = (system / DOC / 'files.sha256').read_text()
     assert listing.split()[0] == hashlib.sha256(recorded['andey-proxy.service']).hexdigest(), listing
+
+    # Failing to record the list must bring the previous program back.
+    BIN = 'usr/bin/andey-proxy'
+    for tool in ('cp', 'mv'):
+        refuse = '#!/bin/sh\ncase "$*" in *files.sha256.new*) exit 1 ;; esac\nexec %s "$@"\n' % shutil.which(tool)
+        system, output = install('list-%s-fails' % tool, 'systemd', {BIN: b'old program', UNIT: old_unit},
+                                 tools_override={tool: refuse})
+        assert (system / BIN).read_bytes() == b'old program', output
+        assert (system / UNIT).read_bytes() == old_unit, output
+        assert not list((system / DOC).glob('*files.sha256*')) and not list((system / DOC).glob('.files*')), output
 
     system, output = install('edited-procd', 'procd', {INIT: init + b'# local\n', ACL: acl + b'\n'})
     assert (system / INIT).read_bytes() == init + b'# local\n', output

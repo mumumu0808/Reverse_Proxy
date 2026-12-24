@@ -115,10 +115,11 @@ cleanup() {
     if [ -f "$TMP/previous.acl" ]; then cp -p "$TMP/previous.acl" "$ACL_FILE"; fi
     if [ -f "$TMP/previous.service" ]; then cp -p "$TMP/previous.service" /etc/systemd/system/$BIN_NAME.service; fi
     if [ "$HAD_SERVICE" = 1 ] && [ "$STOPPED" = 1 ]; then
-      case "$SERVICE" in procd) /etc/init.d/$BIN_NAME start || true ;; systemd) systemctl daemon-reload; systemctl start "$BIN_NAME" || true ;; esac
+      case "$SERVICE" in procd) /etc/init.d/$BIN_NAME restart || true ;; systemd) systemctl daemon-reload; systemctl restart "$BIN_NAME" || true ;; esac
     fi
   fi
   [ -z "$STAGED" ] || rm -f "$STAGED"
+  rm -f "$DOC_DIR/.files.sha256.new"
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -229,6 +230,9 @@ chmod 700 "$CONF_DIR"
 mkdir -p "$DOC_DIR"
 : > "$TMP/installed.sha256"
 [ ! -f "$DOC_DIR/files.sha256" ] || cp -f "$DOC_DIR/files.sha256" "$TMP/installed.sha256"
+# 本次安装的原始文件摘要，供以后升级区分“未改动”与“管理员改过”的文件；
+# 先完整写到同一目录，最后只需改名。
+cp -f "$TMP/files.sha256" "$DOC_DIR/.files.sha256.new"
 if [ -d "$TMP/notices" ]; then
   mkdir -p "$DOC_DIR/third-party"
   cp -R "$TMP/notices/." "$DOC_DIR/third-party/"
@@ -265,10 +269,10 @@ UCIEOF
     systemctl enable --now "$BIN_NAME" ;;
   manual) echo "手动启动: $INSTALL_DIR/$BIN_NAME -cd $CONF_DIR" ;;
 esac
+# 服务启动后清单才生效：失败时旧文件会被还原，清单也须仍对应旧文件。
+# 此步在放弃回退副本之前，出错仍能恢复原程序。
+mv -f "$DOC_DIR/.files.sha256.new" "$DOC_DIR/files.sha256"
 if [ -n "$OLD_BINARY" ]; then mv -f "$OLD_BINARY" "$INSTALL_DIR/$BIN_NAME.previous"; OLD_BINARY=""; fi
-# 记录本次安装的原始文件摘要，供以后升级区分“未改动”与“管理员改过”的文件。
-# 安装成功后才写入：失败时旧文件会被还原，清单也须仍对应旧文件。
-cp -f "$TMP/files.sha256" "$DOC_DIR/files.sha256"
 DONE=1
 echo "v${VERSION}安装完成；原账号、配置、设备密钥及证书保留"
 for file in $KEPT; do
