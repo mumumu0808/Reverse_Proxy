@@ -1,7 +1,7 @@
 package guard
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -259,15 +259,18 @@ func (e *Engine) InspectHTTP(w http.ResponseWriter, r *http.Request, ip, entity 
 			http.Error(w, "503 WAF capacity reached", 503)
 			return false
 		}
-		defer release()
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(wafBodyTimeout))
 		original := r.Body
 		var readErr error
 		body, readErr = wafBodies.read(original, limit+1)
-		defer wafBodies.free(int64(len(body)))
 		_ = controller.SetReadDeadline(time.Time{})
-		r.Body = restoredBody{Reader: io.MultiReader(bytes.NewReader(body), original), original: original}
+		// 缓冲会保留到后续处理器读完为止，额度须同步保留：上游读取缓慢时，
+		// 提前归还会让大量已检测的请求体突破内存上限。处理器未读取时由请求结束兜底。
+		held := int64(len(body))
+		done := sync.OnceFunc(func() { wafBodies.free(held); release() })
+		context.AfterFunc(r.Context(), done)
+		r.Body = restoredBody{Reader: io.MultiReader(newReplayBody(body, done), original), original: original}
 		if errors.Is(readErr, errWAFBodyBudget) {
 			http.Error(w, "503 WAF capacity reached", 503)
 			return false

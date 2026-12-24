@@ -64,6 +64,31 @@ func (p *wafBodyPool) free(n int64) {
 	p.mu.Unlock()
 }
 
+// replayBody 向后续处理器重放已缓冲的请求体，读完即丢弃缓冲并归还额度。
+type replayBody struct {
+	data []byte
+	done func()
+}
+
+func newReplayBody(data []byte, done func()) *replayBody {
+	if len(data) == 0 {
+		done()
+	}
+	return &replayBody{data: data, done: done}
+}
+
+func (b *replayBody) Read(p []byte) (int, error) {
+	if len(b.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, b.data)
+	if b.data = b.data[n:]; len(b.data) == 0 {
+		b.data = nil
+		b.done()
+	}
+	return n, nil
+}
+
 // read 最多读取 limit 字节。返回的每个字节都已计入预算，调用方用完后须 free(len(body))。
 func (p *wafBodyPool) read(r io.Reader, limit int64) ([]byte, error) {
 	var body []byte

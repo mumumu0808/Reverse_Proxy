@@ -21,6 +21,10 @@ func TestSlowBodiesDoNotExhaustWAF(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	// 直接以 Background 上下文调用 InspectHTTP 的测试没有请求结束事件，以当前值为基准。
+	wafBodies.mu.Lock()
+	base := wafBodies.readers
+	wafBodies.mu.Unlock()
 	for i := 0; i < 32; i++ {
 		c, err := net.Dial("tcp", srv.Listener.Addr().String())
 		if err != nil {
@@ -34,7 +38,7 @@ func TestSlowBodiesDoNotExhaustWAF(t *testing.T) {
 		wafBodies.mu.Lock()
 		n := wafBodies.readers
 		wafBodies.mu.Unlock()
-		if n == 32 {
+		if n == base+32 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -91,5 +95,71 @@ func TestWAFBodyPoolBudget(t *testing.T) {
 	}
 	if release(); p.readers != 0 || len(p.perIP) != 0 {
 		t.Fatal("reader slot leaked")
+	}
+}
+
+func TestWAFBodyBudgetHeldUntilReplayed(t *testing.T) {
+	_, e := wafFixture(t, false)
+	usage := func() (int, int64) {
+		wafBodies.mu.Lock()
+		defer wafBodies.mu.Unlock()
+		return wafBodies.readers, wafBodies.bytes
+	}
+	baseReaders, baseBytes := usage()
+	for _, consume := range []bool{true, false} {
+		inspected, proceed := make(chan struct{}), make(chan struct{})
+		drained, finish := make(chan struct{}), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !e.InspectHTTP(w, r, "203.0.113.50", "rule", []string{"waf"}) {
+				t.Error("request rejected")
+			}
+			close(inspected)
+			<-proceed
+			if consume {
+				if b, err := io.ReadAll(r.Body); err != nil || string(b) != "name=value" {
+					t.Errorf("replayed body: %q %v", b, err)
+				}
+			}
+			close(drained)
+			<-finish
+		}))
+		result := make(chan error, 1)
+		go func() {
+			req, _ := http.NewRequest("POST", srv.URL, strings.NewReader("name=value"))
+			req.Host = "app.example"
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			req.Header.Set("Accept", "text/html")
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			res, err := http.DefaultClient.Do(req)
+			if err == nil {
+				res.Body.Close()
+			}
+			result <- err
+		}()
+		<-inspected
+		if r, b := usage(); r != baseReaders+1 || b != baseBytes+10 {
+			t.Fatal("reservation released while the body is still buffered:", r, b)
+		}
+		close(proceed)
+		<-drained
+		if r, b := usage(); consume && (r != baseReaders || b != baseBytes) {
+			t.Fatal("reservation kept after the buffer was replayed:", r, b)
+		}
+		close(finish)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			r, b := usage()
+			if r == baseReaders && b == baseBytes {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("reservation leaked after the request ended:", r, b)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 }
