@@ -16,6 +16,8 @@ VERSION=${VERSION:-$(cat VERSION)}
 VERSION=${VERSION#v}
 OUT=dist
 LDFLAGS="-s -w -X main.version=$VERSION"
+# WAF 规则不使用 @validateSchema，关闭后不再带入 JSON Schema 与 YAML 库。
+TAGS="coraza.disabled_operators.validateSchema"
 mkdir -p $OUT
 
 build() {
@@ -23,7 +25,7 @@ build() {
   local name="andey-proxy_${VERSION}_${goos}_${suffix}"
   echo "==> $name"
   env GOOS=$goos GOARCH=$goarch GOARM=${GOARM:-} GOMIPS=${gomips} CGO_ENABLED=0 \
-    go build -tags "adminweb" -ldflags "$LDFLAGS" -o "$OUT/$name" .
+    go build -trimpath -tags "$TAGS" -ldflags "$LDFLAGS" -o "$OUT/$name" .
 }
 
 build linux amd64 x86_64 ""

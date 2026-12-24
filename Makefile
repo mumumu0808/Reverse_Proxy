@@ -4,4 +4,4 @@ web:
 	cd web && npm ci && npm run build
 
 build: web
-	go build -o andey-proxy .
+	go build -tags coraza.disabled_operators.validateSchema -o andey-proxy .

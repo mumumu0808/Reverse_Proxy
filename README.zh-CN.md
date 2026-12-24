@@ -165,7 +165,7 @@ OpenWrt/ImmortalWrt 使用 procd，检测到 LuCI 时安装菜单、ACL、页面
 
 ## CI
 
-推送到 `main` 或打 `v*` 标签时,GitHub Actions 从 `go.mod` 读取 Go 版本，运行前端测试与构建、`go vet ./...`、`go test -race ./...`、依赖漏洞扫描并构建全部 5 种架构的二进制。标签构建还会生成五架构签名 `.run` 与校验摘要(见 [Actions](https://github.com/wubin0532/Reverse_Proxy/actions))。
+推送到 `main` 或打 `v*` 标签时,GitHub Actions 从 `go.mod` 读取 Go 版本，运行前端测试与构建、`go vet ./...`、`go test -race ./...`、依赖漏洞扫描并构建全部 5 种架构的二进制。主程序超过 19.5 MB 或安装包超过 7.5 MB 时构建失败（`scripts/check-size.sh`）。标签构建还会生成五架构签名 `.run` 与校验摘要(见 [Actions](https://github.com/wubin0532/Reverse_Proxy/actions))。
 
 ## 安全部署建议
 

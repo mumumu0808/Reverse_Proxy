@@ -88,12 +88,14 @@ TARGETS=(
 )
 
 LDFLAGS="-s -w -X main.version=$VERSION"
+# WAF 规则不使用 @validateSchema，关闭后不再带入 JSON Schema 与 YAML 库。
+TAGS="coraza.disabled_operators.validateSchema"
 
 build_binary() {
   local suffix=$1 goarch=$2 goarm=$3 gomips=$4
   echo "==> 编译 linux/$suffix"
   env CGO_ENABLED=0 GOOS=linux GOARCH=$goarch GOARM=$goarm GOMIPS=$gomips \
-    go build -trimpath -ldflags "$LDFLAGS" -o "$WORK/bin_$suffix" .
+    go build -trimpath -tags "$TAGS" -ldflags "$LDFLAGS" -o "$WORK/bin_$suffix" .
 }
 
 make_run() {
@@ -231,6 +233,7 @@ for t in "${TARGETS[@]}"; do
   make_run "$suffix" "$goarch"
 done
 
+./scripts/check-size.sh "$OUT"/*.run
 (cd "$OUT" && {
   for f in *.run; do printf '%s  %s\n' "$(sha256_file "$f")" "$f"; done
 } > checksums.txt)

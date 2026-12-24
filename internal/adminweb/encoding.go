@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func negotiateEncoding(header string, br, gzip, ranged bool) (string, bool) {
+func negotiateEncoding(header string, gzip, ranged bool) (string, bool) {
 	weights := map[string]float64{}
 	for _, field := range strings.Split(header, ",") {
 		parts := strings.Split(field, ";")
@@ -49,7 +49,7 @@ func negotiateEncoding(header string, br, gzip, ranged bool) (string, bool) {
 	for _, candidate := range []struct {
 		name      string
 		available bool
-	}{{"br", br}, {"gzip", gzip}, {"identity", true}} {
+	}{{"gzip", gzip}, {"identity", true}} {
 		if q := quality(candidate.name); candidate.available && q > best {
 			chosen, best = candidate.name, q
 		}
