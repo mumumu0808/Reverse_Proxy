@@ -502,7 +502,7 @@
       </el-tabs>
     </el-form>
     <template #footer>
-      <el-button @click="ruleDialog.visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button @click="guard.beforeClose(() => (ruleDialog.visible = false))">{{ $t('common.cancel') }}</el-button>
       <el-button
         type="primary"
         :loading="ruleDialog.saving"

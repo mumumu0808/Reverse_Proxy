@@ -52,7 +52,7 @@
       }}</el-tag>
     </div>
     <template #footer
-      ><el-button @click="visible = false">{{ zh ? '关闭' : 'Close' }}</el-button
+      ><el-button @click="guard.beforeClose(() => (visible = false))">{{ zh ? '关闭' : 'Close' }}</el-button
       ><el-button :disabled="dirty || !cert?.mappings?.length" :loading="running" @click="sync">{{
         zh ? '执行已保存映射' : 'Run saved mappings'
       }}</el-button

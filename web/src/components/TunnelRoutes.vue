@@ -120,7 +120,7 @@
         </template>
       </el-form>
       <template #footer
-        ><el-button @click="editOpen = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="editGuard.beforeClose(() => (editOpen = false))">{{ $t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="busy" @click="save">{{
           $t('common.save')
         }}</el-button></template

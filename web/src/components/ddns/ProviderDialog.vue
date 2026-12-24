@@ -44,7 +44,7 @@
     </el-form>
     <template #footer>
       <el-button :loading="testing" @click="testProvider">{{ $t('ddns.test') }}</el-button>
-      <el-button @click="dialog.visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button @click="beforeClose(() => (dialog.visible = false))">{{ $t('common.cancel') }}</el-button>
       <el-button type="primary" :loading="dialog.saving" @click="submit">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>

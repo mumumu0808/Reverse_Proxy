@@ -218,7 +218,7 @@
           ></el-tabs
         > </el-form
       ><template #footer
-        ><el-button @click="policyOpen = false">{{ t('common.cancel') }}</el-button
+        ><el-button @click="policyGuard.beforeClose(() => (policyOpen = false))">{{ t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" @click="savePolicy">{{ t('common.save') }}</el-button></template
       >
     </el-dialog>
@@ -237,7 +237,7 @@
               :value="86400"
               :label="w('oneDay')" /></el-select></el-form-item></el-form
       ><template #footer
-        ><el-button @click="banOpen = false">{{ t('common.cancel') }}</el-button
+        ><el-button @click="banGuard.beforeClose(() => (banOpen = false))">{{ t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" @click="saveBan">{{ t('common.save') }}</el-button></template
       ></el-dialog
     >

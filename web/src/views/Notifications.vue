@@ -133,7 +133,7 @@
         </el-form-item>
       </el-form>
       <template #footer
-        ><el-button @click="dialogOpen = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="guard.beforeClose(() => (dialogOpen = false))">{{ $t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" @click="save">{{ $t('common.save') }}</el-button></template
       >
     </el-dialog>

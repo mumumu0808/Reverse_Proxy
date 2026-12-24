@@ -129,7 +129,7 @@
         </p></el-form
       >
       <template #footer
-        ><el-button @click="groupOpen = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="groupGuard.beforeClose(() => (groupOpen = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="conflict" @click="saveGroup">{{
           zh ? '保存' : 'Save'
         }}</el-button></template
@@ -175,7 +175,7 @@
         ><el-form-item :label="zh ? '启用' : 'Enabled'"><el-switch v-model="user.enabled" /></el-form-item
       ></el-form>
       <template #footer
-        ><el-button @click="userOpen = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="userGuard.beforeClose(() => (userOpen = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="conflict" @click="saveUser">{{
           zh ? '保存' : 'Save'
         }}</el-button></template
@@ -218,7 +218,7 @@
             :max="groups.find((g) => g.id === grant.groupId)?.sessionMinutes || 720" /></el-form-item
       ></el-form>
       <template #footer
-        ><el-button @click="grantOpen = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="grantGuard.beforeClose(() => (grantOpen = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" @click="saveGrant">{{
           zh ? '授权' : 'Grant'
         }}</el-button></template

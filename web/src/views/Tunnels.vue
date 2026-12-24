@@ -141,7 +141,9 @@
         ></el-form-item>
       </el-form>
       <template #footer
-        ><el-button @click="instanceOpen = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="instanceGuard.beforeClose(() => (instanceOpen = false))">{{
+          $t('common.cancel')
+        }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="busy" @click="saveInstance">{{
           $t('common.save')
         }}</el-button></template
@@ -188,7 +190,7 @@
             :placeholder="accountForm.tokenConfigured ? $t('common.keepEmpty') : ''" /></el-form-item
       ></el-form>
       <template #footer
-        ><el-button @click="accountOpen = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="accountGuard.beforeClose(() => (accountOpen = false))">{{ $t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="busy" @click="saveAccount">{{
           $t('common.save')
         }}</el-button></template

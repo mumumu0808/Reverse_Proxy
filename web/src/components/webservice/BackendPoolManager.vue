@@ -115,7 +115,7 @@
         </template>
       </el-form>
       <template #footer
-        ><el-button @click="editing = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="guard.beforeClose(() => (editing = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="conflict" @click="save">{{
           zh ? '保存' : 'Save'
         }}</el-button></template

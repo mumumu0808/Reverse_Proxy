@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { afterEach, expect, it, vi } from 'vitest'
 import i18n from '../locales'
 import Forward from './Forward.vue'
@@ -45,5 +45,30 @@ it('shows every action on a card at phone width and a table otherwise', async ()
   await flushPromises()
   expect(wrapper.find('.forward-card').exists()).toBe(false)
   expect(wrapper.find('.el-table').exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('asks before Cancel discards unsaved changes', async () => {
+  api.get.mockResolvedValue({ data: [] })
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+  const wrapper = mount(Forward, {
+    global: { plugins: [ElementPlus, i18n], stubs: { teleport: true, ElSelect: true } }
+  })
+  await flushPromises()
+  await wrapper.find('.el-button--primary').trigger('click')
+  await flushPromises()
+  const dialog = wrapper.findComponent({ name: 'ElDialog' })
+  const cancel = () => dialog.findAll('.el-dialog__footer button')[0].trigger('click')
+  await dialog.find('input').setValue('draft')
+  await cancel()
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledTimes(1)
+  expect(dialog.props('modelValue')).toBe(true)
+
+  confirm.mockResolvedValue('confirm')
+  await cancel()
+  await flushPromises()
+  expect(dialog.props('modelValue')).toBe(false)
+  confirm.mockRestore()
   wrapper.unmount()
 })

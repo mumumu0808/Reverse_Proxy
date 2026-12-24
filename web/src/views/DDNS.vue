@@ -267,7 +267,7 @@
         </el-tabs>
       </el-form>
       <template #footer
-        ><el-button @click="taskDialog.visible = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="beforeTaskClose(() => (taskDialog.visible = false))">{{ $t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="taskDialog.saving" :disabled="taskConflict" @click="saveTask">{{
           $t('common.save')
         }}</el-button></template
@@ -312,7 +312,9 @@
         /></el-form-item>
         <el-form-item :label="text.enabled"><el-switch v-model="recordDialog.form.enabled" /></el-form-item> </el-form
       ><template #footer
-        ><el-button @click="recordDialog.visible = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="recordGuard.beforeClose(() => (recordDialog.visible = false))">{{
+          $t('common.cancel')
+        }}</el-button
         ><el-button
           type="primary"
           :loading="recordDialog.saving"
