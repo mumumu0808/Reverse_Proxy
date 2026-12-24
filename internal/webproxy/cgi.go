@@ -231,7 +231,8 @@ func cgiEnvironment(r *http.Request, rule config.SubRule) []string {
 		headers.Set("X-Forwarded-Proto", requestScheme(r))
 	}
 	for key, values := range headers {
-		if strings.EqualFold(key, "Proxy") {
+		// 含下划线的请求头映射后会与连字符版本重名（如 X_Forwarded_For），可伪造来源信息。
+		if strings.EqualFold(key, "Proxy") || strings.Contains(key, "_") {
 			continue
 		}
 		name := strings.ToUpper(strings.ReplaceAll(key, "-", "_"))

@@ -85,3 +85,51 @@ func Test404OnlyProtectionDoesNotAllocateForSuccessfulClients(t *testing.T) {
 		t.Fatal("consecutive 404s no longer trigger a ban")
 	}
 }
+
+func ccEngine(t *testing.T, cc config.CCConfig) (*Engine, compiledPolicy) {
+	t.Helper()
+	cfg, err := config.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfg.State().Close() })
+	return NewEngine(cfg), compiledPolicy{conf: config.ProtectionPolicy{ID: "cc", Enabled: true, CC: &cc}}
+}
+
+func TestCCFullTableAdmitsNewClientsAndKeepsOffenders(t *testing.T) {
+	e, p := ccEngine(t, config.CCConfig{Enabled: true, WindowSeconds: 3600, MaxRequests: 5})
+	now := time.Now()
+	for i := 0; i < 6; i++ {
+		e.checkCC(p, "198.51.100.1", "s", now)
+	}
+	for i := 0; i < maxCCCounters+2000; i++ {
+		if !e.checkCC(p, fmt.Sprintf("10.%d.%d.1", i/256, i%256), "s", now) {
+			t.Fatal("new client rejected because the table was full:", i)
+		}
+	}
+	if len(e.cc.counts) > maxCCCounters {
+		t.Fatal("unbounded counters:", len(e.cc.counts))
+	}
+	if e.checkCC(p, "198.51.100.1", "s", now) {
+		t.Fatal("flood evicted an over-limit source")
+	}
+}
+
+func TestCCAggregatesIPv6Network(t *testing.T) {
+	e, p := ccEngine(t, config.CCConfig{Enabled: true, WindowSeconds: 60, MaxRequests: 10, BanSeconds: 60})
+	allowed := 0
+	for i := 0; i < 100; i++ {
+		if e.checkCC(p, fmt.Sprintf("2001:db8::%x", i+1), "s", time.Now()) {
+			allowed++
+		}
+	}
+	if allowed != 10 {
+		t.Fatal("rotating IPv6 addresses bypassed the limit:", allowed)
+	}
+	if n := len(e.Bans()); n != 1 {
+		t.Fatal("rotating addresses filled the ban table:", n)
+	}
+	if !e.checkCC(p, "2001:db8:0:1::1", "s", time.Now()) {
+		t.Fatal("another /64 was limited")
+	}
+}

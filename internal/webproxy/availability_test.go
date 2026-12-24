@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,5 +163,57 @@ func TestWebDAVUploadDeadlineFollowsProgress(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "stalled")); !os.IsNotExist(err) {
 		t.Fatal("stalled upload left a file:", err)
+	}
+}
+
+func TestHealthProbeDoesNotFollowRedirects(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:1/login", http.StatusFound)
+	}))
+	defer backend.Close()
+	_, svc, u := poolFixture(t, config.BackendPool{ID: "pool", Name: "P", Revision: 1, Nodes: []config.BackendNode{{URL: backend.URL, Weight: 1, Enabled: true}}, HealthCheck: config.HealthCheckConf{Enabled: true, Type: "http", Path: "/", IntervalSeconds: 5, TimeoutSeconds: 1, Rise: 1, Fall: 1}})
+	get := func() int {
+		res, err := http.DefaultTransport.RoundTrip(httptest.NewRequest("GET", u+"/a", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	get() // 首次请求创建处理器并启动探测
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if h := svc.RuleBackendHealth("site", "a"); len(h) == 1 && h[0].LastCheck != 0 {
+			if !h[0].Up || h[0].LastError != "" {
+				t.Fatalf("redirecting backend marked down: %+v", h)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("probe did not run")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code := get(); code != http.StatusFound {
+		t.Fatal("redirect not proxied:", code)
+	}
+}
+
+func TestCGIEnvironmentDropsUnderscoreHeaders(t *testing.T) {
+	r := httptest.NewRequest("GET", "http://app.example/", nil)
+	r.RemoteAddr = "203.0.113.9:1234"
+	r.Header["X_Forwarded_For"] = []string{"6.6.6.6"}
+	r.Header.Set("X-Custom", "kept")
+	var forwarded, custom []string
+	for _, v := range cgiEnvironment(r, config.SubRule{RootDir: "/srv", CGIEntry: "x.sh"}) {
+		if strings.HasPrefix(v, "HTTP_X_FORWARDED_FOR=") {
+			forwarded = append(forwarded, v)
+		}
+		if strings.HasPrefix(v, "HTTP_X_CUSTOM=") {
+			custom = append(custom, v)
+		}
+	}
+	if len(forwarded) != 1 || forwarded[0] != "HTTP_X_FORWARDED_FOR=203.0.113.9" || len(custom) != 1 {
+		t.Fatal("unexpected CGI headers:", forwarded, custom)
 	}
 }

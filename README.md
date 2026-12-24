@@ -128,7 +128,8 @@ When backing up or migrating the config directory, the `.key` file (the config e
 - Basic Auth failures are counted per rule and source (IPv6 aggregated to /64): 10 different wrong credentials within 5 minutes lock that source out for 5 minutes with 429, even for the correct password. Requests without credentials and consecutive repeats of the same wrong credentials are not counted. Users behind one NAT address share the counter.
 - The TCP forwarding idle timeout applies to the whole connection: traffic in either direction keeps it alive. WebDAV uploads have no total time limit while data keeps arriving; they time out after 60 seconds without progress.
 - Saving a site or forwarding rule is rolled back only when that same site or rule fails to start. Existing failures elsewhere are shown only in their own status.
-- Rate-limit token buckets and CC counters are bounded at 4096 entries each. Expired entries are pruned on an interval, not on every request, so saturation cannot turn into per-request whole-table scans.
+- Rate-limit token buckets and CC counters are bounded at 4096 entries each. Expired entries are pruned on an interval, not on every request, so saturation cannot turn into per-request whole-table scans. When a table is full, a low-count source is evicted instead of rejecting new visitors. CC counters aggregate IPv6 to /64.
+- TCP forwarding with several targets starts at a random one and tries the others when a connection fails. Request headers whose names contain underscores are not passed to CGI, so source information cannot be spoofed. HTTP health checks do not follow redirects; 3xx counts as alive.
 
 ### Google Authenticator two-factor authentication
 

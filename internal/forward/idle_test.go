@@ -182,3 +182,37 @@ func TestBrokenRuleDoesNotBlockOtherRules(t *testing.T) {
 		t.Fatal("conflicting create kept:", code, len(cfg.Forwards))
 	}
 }
+
+func TestTCPForwardFailsOverToReachableTarget(t *testing.T) {
+	b, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	go func() {
+		for {
+			c, err := b.Accept()
+			if err != nil {
+				return
+			}
+			c.Write([]byte("ok"))
+			c.Close()
+		}
+	}()
+	addr := freeTCPAddr(t)
+	s := NewService(&config.Config{Forwards: []config.ForwardRule{{ID: "r", Name: "r", Enabled: true, Proto: "tcp", Listen: addr, Targets: []string{freeTCPAddr(t), b.Addr().String()}}}})
+	s.Start()
+	defer s.Stop()
+	for i := 0; i < 20; i++ {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		got, _ := io.ReadAll(c)
+		c.Close()
+		if string(got) != "ok" {
+			t.Fatalf("connection %d was not failed over: %q", i, got)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"reflect"
@@ -400,10 +401,8 @@ func (s *Service) handleTCPConn(ctx context.Context, rule config.ForwardRule, sr
 		s.noteReject(rule, srcIP)
 		return
 	}
-	target := pickTarget(rule.Targets)
-	dst, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
-	if err != nil {
-		s.noteDialFail(rule, target, err)
+	dst, target := s.dialTarget(ctx, rule)
+	if dst == nil {
 		return
 	}
 	defer dst.Close()
@@ -618,6 +617,28 @@ func (s *Service) udpReplyLoop(ctx context.Context, ruleID string, ln *net.UDPCo
 			s.noteBytes(ruleID, 0, int64(n))
 		}
 	}
+}
+
+// dialTarget 从随机目标开始依次尝试，单个目标故障时切换到下一个；全部失败返回 nil。
+// 此时尚未转发任何数据，重试不会造成重复请求。
+func (s *Service) dialTarget(ctx context.Context, rule config.ForwardRule) (net.Conn, string) {
+	n := len(rule.Targets)
+	if n == 0 {
+		return nil, ""
+	}
+	start := rand.IntN(n)
+	for i := range n {
+		target := rule.Targets[(start+i)%n]
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", target)
+		if err == nil {
+			return conn, target
+		}
+		if ctx.Err() != nil {
+			return nil, ""
+		}
+		s.noteDialFail(rule, target, err)
+	}
+	return nil, ""
 }
 
 // pickTarget 随机取一个目标（简单负载均衡）。

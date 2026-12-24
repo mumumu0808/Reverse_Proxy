@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"andey-proxy/internal/config"
+	"andey-proxy/internal/netutil"
 	coreruleset "github.com/corazawaf/coraza-coreruleset/v4"
 	coraza "github.com/corazawaf/coraza/v3"
 	"github.com/corazawaf/coraza/v3/types"
@@ -72,6 +73,8 @@ type ccRuntime struct {
 // 热路径只做单 key 读写。
 const ccPruneInterval = 2 * time.Second
 
+const maxCCCounters = 4096
+
 func (cc *ccRuntime) pruneLocked(at time.Time) {
 	if !cc.lastPrune.IsZero() && at.Sub(cc.lastPrune) < ccPruneInterval {
 		return
@@ -82,6 +85,24 @@ func (cc *ccRuntime) pruneLocked(at time.Time) {
 			delete(cc.counts, key)
 		}
 	}
+}
+
+// makeRoomLocked 在新增计数前保证表未满：过期项由 pruneLocked 定期清理，仍满时从小样本中
+// 淘汰计数最低的项。绝不能因表满拒绝新来源，否则大量地址即可让正常访客全部被拒。
+func (cc *ccRuntime) makeRoomLocked() {
+	if len(cc.counts) < maxCCCounters {
+		return
+	}
+	victim, lowest, sampled := "", 0, 0
+	for key, v := range cc.counts {
+		if weight := v.requests + v.notFound; victim == "" || weight < lowest {
+			victim, lowest = key, weight
+		}
+		if sampled++; sampled >= 64 {
+			break
+		}
+	}
+	delete(cc.counts, victim)
 }
 
 func (e *Engine) httpPolicies(ids []string) []compiledPolicy {
@@ -141,11 +162,11 @@ func (e *Engine) checkCC(p compiledPolicy, ip, entity string, at time.Time) bool
 		e.cc.counts = map[string]ccCounter{}
 	}
 	e.cc.pruneLocked(at)
-	key := p.conf.ID + "|" + ip
+	source := netutil.ClientKey(ip)
+	key := p.conf.ID + "|" + source
 	counter, ok := e.cc.counts[key]
-	if !ok && len(e.cc.counts) >= 4096 {
-		e.cc.mu.Unlock()
-		return e.deny(ip, "", "web", entity, p.conf.ID, "CC计数容量达到上限")
+	if !ok {
+		e.cc.makeRoomLocked()
 	}
 	if !ok || counter.settings != *c {
 		counter = ccCounter{at: at, settings: *c}
@@ -157,7 +178,9 @@ func (e *Engine) checkCC(p compiledPolicy, ip, entity string, at time.Time) bool
 	if allowed {
 		return true
 	}
-	if c.BanSeconds > 0 {
+	// 封禁按单个地址记录：归并到 /64 的来源只在首次超限时封禁一次，
+	// 其余地址由共享计数拒绝，避免轮换地址写满封禁表。
+	if c.BanSeconds > 0 && (source == ip || counter.requests == c.MaxRequests+1) {
 		_ = e.AddBan(Ban{IP: ip, Reason: "CC请求频率超限", ExpiresAt: at.Add(time.Duration(c.BanSeconds) * time.Second)})
 	}
 	return e.deny(ip, "", "web", entity, p.conf.ID, "CC请求频率超限")
@@ -172,7 +195,8 @@ func (e *Engine) ObserveHTTPStatus(ip, entity string, status int, ids []string) 
 			continue
 		}
 		at := time.Now()
-		key := p.conf.ID + "|" + ip
+		source := netutil.ClientKey(ip)
+		key := p.conf.ID + "|" + source
 		e.cc.mu.Lock()
 		if e.cc.counts == nil {
 			e.cc.counts = map[string]ccCounter{}
@@ -183,9 +207,8 @@ func (e *Engine) ObserveHTTPStatus(ip, entity string, status int, ids []string) 
 			e.cc.mu.Unlock()
 			continue
 		}
-		if !ok && len(e.cc.counts) >= 4096 {
-			e.cc.mu.Unlock()
-			continue
+		if !ok {
+			e.cc.makeRoomLocked()
 		}
 		if !ok || counter.settings != *c || at.Sub(counter.at) >= time.Duration(c.WindowSeconds)*time.Second {
 			counter = ccCounter{at: at, settings: *c}
@@ -196,6 +219,10 @@ func (e *Engine) ObserveHTTPStatus(ip, entity string, status int, ids []string) 
 			counter.notFound = 0
 		}
 		ban := counter.notFound >= c.NotFoundThreshold
+		if ban && source != ip {
+			// 归并来源重新计数，同一 /64 的其他地址须再次达到阈值才会被封禁。
+			counter.notFound = 0
+		}
 		e.cc.counts[key] = counter
 		e.cc.mu.Unlock()
 		if ban {

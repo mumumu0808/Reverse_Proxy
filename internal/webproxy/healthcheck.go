@@ -104,7 +104,12 @@ func (h *reverseHandler) probeLoop(conf HealthCheckConf, rule config.SubRule, st
 	dialer := &net.Dialer{Timeout: timeout}
 	var client *http.Client
 	if conf.Type == "http" {
-		client = &http.Client{Transport: proxyTransport(rule), Timeout: timeout}
+		client = &http.Client{
+			Transport: proxyTransport(rule),
+			Timeout:   timeout,
+			// 3xx 即代表后端存活；跟随重定向会把跳转目标的故障误判为后端故障。
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 		defer client.CloseIdleConnections()
 	}
 	states := make(map[*proxyEntry]*probeState, len(h.proxies))
