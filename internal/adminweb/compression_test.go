@@ -17,13 +17,13 @@ func TestEncodingNegotiation(t *testing.T) {
 		want   string
 		ok     bool
 	}{
-		{"", false, "identity", true}, {"gzip, br", false, "br", true}, {"br;q=0,gzip", false, "gzip", true},
+		{"", false, "identity", true}, {"gzip, br", false, "gzip", true}, {"br", false, "identity", true},
 		{"*;q=0", false, "", false}, {"gzip;q=0.2,identity;q=0", false, "gzip", true},
 		{"gzip;q=0,br;q=0,identity;q=0", false, "", false}, {"br,gzip", true, "identity", true},
-		{"br, identity;q=0", true, "br", true}, {"gzip;q=invalid", false, "identity", true},
+		{"gzip, identity;q=0", true, "gzip", true}, {"br, identity;q=0", false, "", false}, {"gzip;q=invalid", false, "identity", true},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
-			got, ok := negotiateEncoding(tc.header, true, true, tc.ranged)
+			got, ok := negotiateEncoding(tc.header, true, tc.ranged)
 			if got != tc.want || ok != tc.ok {
 				t.Fatalf("got %q,%v want %q,%v", got, ok, tc.want, tc.ok)
 			}
@@ -37,7 +37,7 @@ func TestPrecompressedServingAndConditionalRanges(t *testing.T) {
 	zw := gzip.NewWriter(&packed)
 	zw.Write(content)
 	zw.Close()
-	handler := assetHandler(fstest.MapFS{"index.html": {Data: []byte("<html>index</html>")}, "assets/app.js": {Data: content}, "assets/app.js.gz": {Data: packed.Bytes()}})
+	handler := assetHandler(fstest.MapFS{"index.html": {Data: []byte("<html>index</html>")}, "assets/app.js.gz": {Data: packed.Bytes()}})
 	get := func(method, encoding, etag, ranged string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/assets/app.js", nil)
 		req.Header.Set("Accept-Encoding", encoding)
@@ -68,6 +68,12 @@ func TestPrecompressedServingAndConditionalRanges(t *testing.T) {
 		t.Fatalf("conditional: %d", conditional.Code)
 	}
 	identity := get("GET", "", "", "")
+	if identity.Code != 200 || identity.Header().Get("Content-Encoding") != "" || !bytes.Equal(identity.Body.Bytes(), content) {
+		t.Fatalf("identity: %d %v", identity.Code, identity.Header())
+	}
+	if conditional := get("GET", "", identity.Header().Get("ETag"), ""); conditional.Code != 304 {
+		t.Fatalf("identity conditional: %d", conditional.Code)
+	}
 	if identity.Header().Get("ETag") == compressed.Header().Get("ETag") {
 		t.Fatal("representations share ETag")
 	}

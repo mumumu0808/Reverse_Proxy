@@ -166,7 +166,7 @@ Release packages are signed with Ed25519. Building a `.run` requires the release
 
 ## CI
 
-On every push to `main` or `v*` tag, GitHub Actions reads the Go version from `go.mod` and runs frontend tests and build, `go vet ./...`, `go test -race ./...`, a dependency vulnerability scan, and builds all five architecture variants. Tag builds additionally produce signed `.run` packages and checksums for all five architectures (see [Actions](https://github.com/wubin0532/Reverse_Proxy/actions)).
+On every push to `main` or `v*` tag, GitHub Actions reads the Go version from `go.mod` and runs frontend tests and build, `go vet ./...`, `go test -race ./...`, a dependency vulnerability scan, and builds all five architecture variants. Builds fail when the program exceeds 19.5 MB or a package exceeds 7.5 MB (`scripts/check-size.sh`). Tag builds additionally produce signed `.run` packages and checksums for all five architectures (see [Actions](https://github.com/wubin0532/Reverse_Proxy/actions)).
 
 ## Security deployment notes
 

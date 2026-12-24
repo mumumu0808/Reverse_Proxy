@@ -1,8 +1,10 @@
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 // Compress once on the build host, rather than spending router CPU per request.
+// Assets are embedded in the program as gzip only; the server unpacks them for the
+// rare client that does not accept gzip. index.html also keeps its original.
 export function precompressedAssets() {
   let outDir
   return {
@@ -18,12 +20,10 @@ export function precompressedAssets() {
           if (entry.isDirectory()) visit(path)
           else if (/\.(?:html|css|js|svg|json)$/.test(entry.name)) {
             const content = readFileSync(path)
-            for (const [extension, compressed] of [
-              ['gz', gzipSync(content, { level: 9 })],
-              ['br', brotliCompressSync(content, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } })]
-            ]) {
-              if (compressed.length < content.length) writeFileSync(`${path}.${extension}`, compressed)
-            }
+            const compressed = gzipSync(content, { level: 9 })
+            if (compressed.length >= content.length) continue
+            writeFileSync(`${path}.gz`, compressed)
+            if (path !== join(outDir, 'index.html')) rmSync(path)
           }
         }
       }

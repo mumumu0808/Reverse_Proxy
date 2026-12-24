@@ -28,6 +28,7 @@ GO_PKG:=andey-proxy
 GO_PKG_BUILD_PKG:=andey-proxy
 GO_PKG_LDFLAGS_X:=main.version=$(PKG_VERSION)
 GO_PKG_LDFLAGS:=-s -w
+GO_PKG_TAGS:=coraza.disabled_operators.validateSchema
 
 include $(INCLUDE_DIR)/package.mk
 include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk

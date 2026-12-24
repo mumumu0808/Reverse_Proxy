@@ -16,15 +16,23 @@ func TestAllBuiltAssetReferencesAreEmbedded(t *testing.T) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || (!strings.HasSuffix(path, ".html") && !strings.HasSuffix(path, ".js")) {
+		if entry.IsDir() || (!strings.HasSuffix(path, ".html") && !strings.HasSuffix(path, ".js.gz")) {
 			return nil
 		}
-		data, err := fs.ReadFile(distFS, path)
+		read := func() ([]byte, error) { return fs.ReadFile(distFS, path) }
+		if strings.HasSuffix(path, ".gz") {
+			read = func() ([]byte, error) { return gunzip(distFS, path) }
+		}
+		data, err := read()
 		if err != nil {
 			return err
 		}
 		for _, ref := range assetRef.FindAllString(string(data), -1) {
-			if _, err := fs.Stat(distFS, "dist/"+ref); err != nil {
+			_, err := fs.Stat(distFS, "dist/"+ref)
+			if err != nil {
+				_, err = fs.Stat(distFS, "dist/"+ref+".gz")
+			}
+			if err != nil {
 				return fmt.Errorf("%s references missing embedded asset %s: %w", path, ref, err)
 			}
 		}
@@ -55,7 +63,7 @@ func TestHandlerCachesHashedAssets(t *testing.T) {
 		if walkErr != nil || entry.IsDir() || asset != "" {
 			return walkErr
 		}
-		asset = strings.TrimPrefix(path, "dist/")
+		asset = strings.TrimSuffix(strings.TrimPrefix(path, "dist/"), ".gz")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -67,5 +75,26 @@ func TestHandlerCachesHashedAssets(t *testing.T) {
 	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+asset, nil))
 	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
 		t.Fatalf("%s 应可长期缓存, got %q", asset, cc)
+	}
+}
+
+// 资源只嵌入一份：同时保留原始与 gzip 副本会让主程序无谓变大。
+func TestAssetsAreEmbeddedOnce(t *testing.T) {
+	err := fs.WalkDir(distFS, "dist/assets", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		if strings.HasSuffix(path, ".br") {
+			t.Errorf("多余的 Brotli 副本: %s", path)
+		}
+		if original, ok := strings.CutSuffix(path, ".gz"); ok {
+			if _, err := fs.Stat(distFS, original); err == nil {
+				t.Errorf("同时嵌入了原始与 gzip 副本: %s", original)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

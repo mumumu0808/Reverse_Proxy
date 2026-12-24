@@ -2,6 +2,8 @@
 package adminweb
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"fmt"
@@ -26,10 +28,15 @@ func Handler() http.Handler {
 	return assetHandler(sub)
 }
 
-// Precompressed representations are produced at build time. Only small metadata
-// is retained here; requests read directly from embed.FS without runtime compression.
+// asset 记录一个资源以哪些形式嵌入。多数资源只有 gzip 副本。
+type asset struct {
+	plain, gzip string // 各形式的 ETag，空表示没有嵌入该形式
+}
+
+// Assets are compressed at build time, so requests normally read directly from
+// embed.FS. Only a client that does not accept gzip costs a decompression.
 func assetHandler(files fs.FS) http.Handler {
-	etags := map[string]string{}
+	assets := map[string]asset{}
 	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -44,26 +51,35 @@ func assetHandler(files fs.FS) http.Handler {
 		sum := sha256.New()
 		_, err = io.Copy(sum, f)
 		_ = f.Close()
-		if err == nil {
-			etags[name] = fmt.Sprintf(`"%x"`, sum.Sum(nil))
+		if err != nil {
+			return err
 		}
-		return err
+		original, compressed := strings.CutSuffix(name, ".gz")
+		entryInfo := assets[original]
+		if compressed {
+			entryInfo.gzip = fmt.Sprintf(`"%x"`, sum.Sum(nil))
+		} else {
+			entryInfo.plain = fmt.Sprintf(`"%x"`, sum.Sum(nil))
+		}
+		assets[original] = entryInfo
+		return nil
 	})
 	if err != nil {
 		panic(err)
 	}
-	if _, ok := etags["index.html"]; !ok {
+	if _, ok := assets["index.html"]; !ok {
 		panic("embedded index.html missing")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/")
-		if strings.HasSuffix(name, ".gz") || strings.HasSuffix(name, ".br") {
+		if strings.HasSuffix(name, ".gz") {
 			http.NotFound(w, r)
 			return
 		}
-		if _, ok := etags[name]; !ok {
+		if _, ok := assets[name]; !ok {
 			name = "index.html"
 		}
+		etags := assets[name]
 		if name == "index.html" {
 			w.Header().Set("Cache-Control", "no-store")
 		} else if strings.HasPrefix(name, "assets/") {
@@ -71,44 +87,68 @@ func assetHandler(files fs.FS) http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
-		_, hasBR := etags[name+".br"]
-		_, hasGzip := etags[name+".gz"]
-		if hasBR || hasGzip {
+		if etags.gzip != "" {
 			w.Header().Add("Vary", "Accept-Encoding")
 		}
-		encoding, ok := negotiateEncoding(r.Header.Get("Accept-Encoding"), hasBR, hasGzip, r.Header.Get("Range") != "")
+		encoding, ok := negotiateEncoding(r.Header.Get("Accept-Encoding"), etags.gzip != "", r.Header.Get("Range") != "")
 		if !ok {
 			http.Error(w, "No acceptable content encoding", http.StatusNotAcceptable)
 			return
 		}
-		original := name
-		switch encoding {
-		case "br":
-			name += ".br"
-		case "gzip":
-			name += ".gz"
-		}
-		f, err := files.Open(name)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer f.Close()
-		seeker, ok := f.(io.ReadSeeker)
-		if !ok {
-			http.Error(w, "Resource unavailable", 500)
-			return
-		}
-		if encoding != "identity" {
-			w.Header().Set("Content-Encoding", encoding)
+		var content io.ReadSeeker
+		var etag string
+		switch {
+		case encoding == "gzip":
+			f, err := files.Open(name + ".gz")
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer f.Close()
+			seeker, ok := f.(io.ReadSeeker)
+			if !ok {
+				http.Error(w, "Resource unavailable", 500)
+				return
+			}
+			content, etag = seeker, etags.gzip
+			w.Header().Set("Content-Encoding", "gzip")
 			if info, err := f.Stat(); err == nil {
 				w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 			}
+		case etags.plain != "":
+			data, err := fs.ReadFile(files, name)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			content, etag = bytes.NewReader(data), etags.plain
+		default:
+			data, err := gunzip(files, name+".gz")
+			if err != nil {
+				http.Error(w, "Resource unavailable", 500)
+				return
+			}
+			// 与 gzip 形式内容不同，ETag 也必须不同。
+			content, etag = bytes.NewReader(data), strings.TrimSuffix(etags.gzip, `"`)+`-identity"`
 		}
-		if typ := mime.TypeByExtension(path.Ext(original)); typ != "" {
+		if typ := mime.TypeByExtension(path.Ext(name)); typ != "" {
 			w.Header().Set("Content-Type", typ)
 		}
-		w.Header().Set("ETag", etags[name])
-		http.ServeContent(w, r, path.Base(original), time.Time{}, seeker)
+		w.Header().Set("ETag", etag)
+		http.ServeContent(w, r, path.Base(name), time.Time{}, content)
 	})
+}
+
+func gunzip(files fs.FS, name string) ([]byte, error) {
+	f, err := files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	reader, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(reader)
 }
