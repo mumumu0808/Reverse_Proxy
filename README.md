@@ -72,11 +72,11 @@ Frontend assets are embedded into the binary via `go:embed`, so `make web` (or `
 
 ### Installation and environment checks
 
-v1.6.0 distributes signed `.run` installers for five architectures only. No `.ipk`, `.apk` or standalone binary downloads are published. Download the matching file and verify it against `checksums.txt`:
+v1.6.1 distributes signed `.run` installers for five architectures only. No `.ipk`, `.apk` or standalone binary downloads are published. Download the matching file and verify it against `checksums.txt`:
 
 ```bash
-sh andey-proxy_1.6.0_linux_x86_64.run --check
-sudo sh andey-proxy_1.6.0_linux_x86_64.run
+sh andey-proxy_1.6.1_linux_x86_64.run --check
+sudo sh andey-proxy_1.6.1_linux_x86_64.run
 ```
 
 `--check` verifies Linux/CPU compatibility, MIPS endianness, archive/hash tools, system CA certificates, temporary/install disk space, the signed file listing and per-file digests. It does not replace files, change configuration, stop/start services or execute the payload. The Go binary is statically compiled; Go, Node.js and an additional libc are not required. `cloudflared` remains an optional dependency for Tunnel functionality.
@@ -134,7 +134,7 @@ When backing up or migrating the config directory, the `.key` file (the config e
 - Uploads through reverse proxy rules with a declared length are dropped after 120 seconds without progress. Requests of unknown length, such as gRPC streams, are not affected.
 - Access logs are written to disk by default. **Logs → Keep access logs in memory only** keeps just the latest 2,000 entries in RAM to reduce flash wear; system and error logs are always written to disk.
 - Backups include uploaded and issued certificates, private keys and the ACME account key. On import, a certificate already on the device is kept when it covers the same domains and expires later. Backups made by earlier versions can still be imported, but contain no certificate files; uploaded certificates that are missing are listed after import.
-- New CGI rules run as the unprivileged user `nobody`, so the directory and entry file must be readable and executable by other users. Existing CGI rules keep running as the service until you change **Run as**.
+- New CGI rules run as the unprivileged user `nobody`, so the directory and entry file must be readable and executable by other users. Existing CGI rules keep running as the service until you change **Run as**. When a CGI script times out or fails while running, it is stopped together with the child processes it started; children that move themselves to another process group or session are not covered.
 - Disabling or deleting a rule, or changing its entry point, backends or access control, closes its established WebSocket and other upgraded connections. Changes to only the name, rate limit, response headers or pool nodes keep them.
 - Hostname targets of UDP forwarding are resolved in the background and refreshed every 30 seconds; the previous address is kept when a refresh fails. Packets arriving before the first resolution completes are dropped.
 
@@ -160,6 +160,8 @@ Main-program updates remain manual; the installer script in an uploaded package 
 
 Before replacing the program, the update checks free space and test-runs the new binary. The startup script, LuCI pages and uninstaller covered by the signed file list are updated together with it. A startup script, systemd unit or LuCI ACL that you have edited is left as it is and reported. The update counts as successful after the new version has run for 20 seconds; if it fails to start three times, the previous program, support files and configuration are restored automatically. Versions up to 1.5.1 update only the program itself, so run the `.run` installer once when moving from those versions to get the new startup script and systemd unit.
 
+The `.run` installer also keeps a startup script, systemd unit or LuCI ACL that you have edited. It prints a notice and saves the new version as a `.new` file in `/usr/share/doc/andey-proxy/` for comparison. The v1.6.0 installer and earlier ones overwrite these files.
+
 Release packages are signed with Ed25519. Building a `.run` requires the release private key through `RELEASE_SIGNING_KEY` and the matching public key through `RELEASE_SIGNING_PUBLIC_KEY`; the build refuses to run without the public key so every package is self-verified before it is written. GitHub Actions reads them from the protected secrets `RELEASE_SIGNING_PRIVATE_KEY` and `RELEASE_SIGNING_PUBLIC_KEY`. Neither key may be committed to the repository or written into build artifacts.
 
 ## CI
@@ -170,8 +172,8 @@ On every push to `main` or `v*` tag, GitHub Actions reads the Go version from `g
 
 - Use a dedicated hostname and port for the admin console instead of sharing a domain with public sites, to reduce scanning and cross-site attack surface.
 - In production, use `-listen` to bind the admin console to an internal address rather than exposing it to the internet. Binding to all interfaces by default prints a warning in the startup log.
-- The process and everything it starts run with `no_new_privs`, so setuid programs such as `sudo` do not work inside CGI scripts. The systemd unit also drops unused capabilities. To add options such as `-listen`, use `systemctl edit andey-proxy` so that upgrades keep them.
-- The read-only ACL for the OpenWrt LuCI interface grants only status queries plus read access to `/etc/andey-proxy/initial-password`. That file exists only for the first login and is deleted automatically once the administrator changes the password. To stop read-only accounts from seeing it, remove that grant line in `luci-app-andeyproxy.json`.
+- The process and everything it starts run with `no_new_privs`, so setuid programs such as `sudo` do not work inside CGI scripts. The systemd unit also drops unused capabilities. To add options such as `-listen`, use `systemctl edit andey-proxy`, so that the unit itself keeps receiving updates.
+- The read-only ACL for the OpenWrt LuCI interface grants status queries only. Reading `/etc/andey-proxy/initial-password` requires write permission for this plugin, so read-only LuCI accounts cannot see it. That file exists only for the first login and is deleted automatically once the administrator changes the password.
 - Verify downloads against `checksums.txt`; manual updates in the administration UI also verify the embedded Ed25519 signature.
 
 ## License

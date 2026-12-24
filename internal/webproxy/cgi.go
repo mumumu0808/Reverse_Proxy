@@ -122,9 +122,9 @@ func cgiHandler(rule config.SubRule) http.Handler {
 			http.Error(w, "502 CGI launch failed", 502)
 			return
 		}
-		if credential != nil {
-			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: credential}
-		}
+		// 脚本自成进程组，超时或出错时才能连同它启动的子进程一起结束。
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: credential}
+		cmd.Cancel = func() error { return killCGIGroup(cmd.Process) }
 		cmd.Env = cgiEnvironment(r, rule)
 		cmd.Stdin = http.MaxBytesReader(w, r.Body, 8<<20)
 		cmd.Stderr = io.Discard
@@ -157,8 +157,9 @@ func cgiHandler(rule config.SubRule) http.Handler {
 		}()
 		defer close(stopped)
 		output, readErr := io.ReadAll(io.LimitReader(stdout, cgiOutputLimit+1))
-		if len(output) > cgiOutputLimit || readErr != nil {
-			_ = cmd.Process.Kill()
+		// 须在 Wait 回收脚本之前执行：此时进程组编号仍被占用，不会误伤其他进程。
+		if len(output) > cgiOutputLimit || readErr != nil || ctx.Err() != nil {
+			_ = killCGIGroup(cmd.Process)
 		}
 		_ = stdout.Close()
 		waitErr := cmd.Wait()
@@ -221,6 +222,16 @@ func cgiHandler(rule config.SubRule) http.Handler {
 		}
 	})
 }
+
+// killCGIGroup 结束脚本所在的进程组。脚本正常结束时不会调用，
+// 因此主动放到后台、且不占用标准输出的任务仍可继续运行。
+func killCGIGroup(process *os.Process) error {
+	if err := syscall.Kill(-process.Pid, syscall.SIGKILL); err == nil {
+		return nil
+	}
+	return process.Kill()
+}
+
 func cgiEnvironment(r *http.Request, rule config.SubRule) []string {
 	prefix := strings.TrimSuffix(normalizedFrontendPrefix(rule.FrontendPath), "/")
 	port := "80"

@@ -62,10 +62,17 @@ func supportTargetFor(name string) (supportTarget, bool) {
 }
 
 // releasedDigests 是没有留下安装清单的旧版本（v1.5.1 及更早）附带的原始文件摘要。
+// scripts/run-install.sh 使用同一份摘要，修改时须同步。
 var releasedDigests = map[string][]string{
-	initScriptPath:  {"b093af3fca49f3024162f9e14f134cedb9f66023b2db6e71efd48d2f0e1f3eb4"},
+	initScriptPath: {
+		"f7ab50b297fc527f8c5306d83f23d47ba4f8d3aa2a138f913b24e7e5484ad600",
+		"2f51c3dba40b5bb6cdaa6fda384786742c38be6d6b3461bfbb6c97088fe2fb51",
+		"b093af3fca49f3024162f9e14f134cedb9f66023b2db6e71efd48d2f0e1f3eb4",
+	},
 	systemdUnitPath: {"2b6ed366de7a92c49c0e4db89853d443a915fb01a876840a81f4d7a3b1e5b0b8"},
 	"/usr/share/rpcd/acl.d/luci-app-andeyproxy.json": {
+		"da7fed5e072cbedd3c9078025617d7c6c633cc9d3938b8e51a89959f1a2b9d3c",
+		"41367de69f3a77a07a2f26ad05304607b2fd0edbcfa0d6e947363f490c00193e",
 		"aeb171712ed4c2fd69a0dac6fc9a17b92224242d5551b842c7cbc7fe30c63f4e",
 		"99def51120193aea0dbb0fb001d421567c0623eee26130e5c49be0f6361f1e2a",
 		"514127b30bb23a0e56bd15ac62cdc0b040b9bd2a69e8a3be8300a77afeea280c",
