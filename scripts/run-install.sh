@@ -49,6 +49,40 @@ if [ -x /sbin/uci ] && [ -f /etc/rc.common ]; then
 elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   SERVICE=systemd
 fi
+DOC_DIR=/usr/share/doc/andey-proxy
+ACL_FILE=/usr/share/rpcd/acl.d/luci-app-andeyproxy.json
+# 没有留下安装清单的旧版本所附带的原始文件摘要；须与 internal/upgrade/support.go 的
+# releasedDigests 一致（有测试核对）。
+RELEASED_DIGESTS="
+f7ab50b297fc527f8c5306d83f23d47ba4f8d3aa2a138f913b24e7e5484ad600
+2f51c3dba40b5bb6cdaa6fda384786742c38be6d6b3461bfbb6c97088fe2fb51
+b093af3fca49f3024162f9e14f134cedb9f66023b2db6e71efd48d2f0e1f3eb4
+2b6ed366de7a92c49c0e4db89853d443a915fb01a876840a81f4d7a3b1e5b0b8
+da7fed5e072cbedd3c9078025617d7c6c633cc9d3938b8e51a89959f1a2b9d3c
+41367de69f3a77a07a2f26ad05304607b2fd0edbcfa0d6e947363f490c00193e
+aeb171712ed4c2fd69a0dac6fc9a17b92224242d5551b842c7cbc7fe30c63f4e
+99def51120193aea0dbb0fb001d421567c0623eee26130e5c49be0f6361f1e2a
+514127b30bb23a0e56bd15ac62cdc0b040b9bd2a69e8a3be8300a77afeea280c
+"
+KEPT=""
+# install_guarded <包内文件> <目标> <权限>
+# 目标内容仍是某个已安装版本的原始文件时才更新；管理员改过的（例如在单元里加了
+# -listen）保留原样，新版另存到 DOC_DIR 供对照。
+install_guarded() {
+  if [ -e "$2" ]; then
+    current=$(sha256sum "$2" | awk '{print $1}')
+    packaged=$(sha256sum "$TMP/$1" | awk '{print $1}')
+    recorded=$(awk -v name="$1" '$2 == name {print $1}' "$TMP/installed.sha256")
+    if [ "$current" != "$packaged" ] && [ "$current" != "$recorded" ] && ! echo "$RELEASED_DIGESTS" | grep -Fxq "$current"; then
+      cp -f "$TMP/$1" "$DOC_DIR/${1##*/}.new"
+      KEPT="$KEPT $2"
+      return 0
+    fi
+  fi
+  rm -f "$DOC_DIR/${1##*/}.new"
+  cp -f "$TMP/$1" "$2"
+  chmod "$3" "$2"
+}
 available_kib() { df -Pk "$1" | awk 'NR==2 {print $4}'; }
 check_space() {
   FREE_KIB=$(available_kib "$1")
@@ -78,12 +112,14 @@ cleanup() {
       rm -f "$INSTALL_DIR/$BIN_NAME"
     fi
     if [ -f "$TMP/previous.init" ]; then cp -p "$TMP/previous.init" /etc/init.d/$BIN_NAME; fi
+    if [ -f "$TMP/previous.acl" ]; then cp -p "$TMP/previous.acl" "$ACL_FILE"; fi
     if [ -f "$TMP/previous.service" ]; then cp -p "$TMP/previous.service" /etc/systemd/system/$BIN_NAME.service; fi
     if [ "$HAD_SERVICE" = 1 ] && [ "$STOPPED" = 1 ]; then
-      case "$SERVICE" in procd) /etc/init.d/$BIN_NAME start || true ;; systemd) systemctl daemon-reload; systemctl start "$BIN_NAME" || true ;; esac
+      case "$SERVICE" in procd) /etc/init.d/$BIN_NAME restart || true ;; systemd) systemctl daemon-reload; systemctl restart "$BIN_NAME" || true ;; esac
     fi
   fi
   [ -z "$STAGED" ] || rm -f "$STAGED"
+  rm -f "$DOC_DIR/.files.sha256.new"
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -191,17 +227,19 @@ cp -f "$TMP/andey-proxy-uninstall" "$INSTALL_DIR/andey-proxy-uninstall"
 chmod 755 "$INSTALL_DIR/andey-proxy-uninstall"
 mkdir -p "$CONF_DIR"
 chmod 700 "$CONF_DIR"
-# 记录本次安装的原始文件摘要：后台升级据此区分"未改动"与"管理员改过"的文件。
-mkdir -p /usr/share/doc/andey-proxy
-cp -f "$TMP/files.sha256" /usr/share/doc/andey-proxy/files.sha256
+mkdir -p "$DOC_DIR"
+: > "$TMP/installed.sha256"
+[ ! -f "$DOC_DIR/files.sha256" ] || cp -f "$DOC_DIR/files.sha256" "$TMP/installed.sha256"
+# 本次安装的原始文件摘要，供以后升级区分“未改动”与“管理员改过”的文件；
+# 先完整写到同一目录，最后只需改名。
+cp -f "$TMP/files.sha256" "$DOC_DIR/.files.sha256.new"
 if [ -d "$TMP/notices" ]; then
-  mkdir -p /usr/share/doc/andey-proxy/third-party
-  cp -R "$TMP/notices/." /usr/share/doc/andey-proxy/third-party/
+  mkdir -p "$DOC_DIR/third-party"
+  cp -R "$TMP/notices/." "$DOC_DIR/third-party/"
 fi
 case "$SERVICE" in
   procd)
-    cp -f "$TMP/andey-proxy.init" /etc/init.d/$BIN_NAME
-    chmod 755 /etc/init.d/$BIN_NAME
+    install_guarded andey-proxy.init /etc/init.d/$BIN_NAME 755
     if [ ! -f /etc/config/andey-proxy ]; then
       mkdir -p /etc/config
       cat > /etc/config/andey-proxy <<'UCIEOF'
@@ -216,7 +254,8 @@ UCIEOF
     if [ -d /usr/share/luci ] && [ -d /www/luci-static ] && [ -d "$TMP/luci" ]; then
       mkdir -p /usr/share/luci/menu.d /usr/share/rpcd/acl.d /www/luci-static/resources/view/andeyproxy /usr/lib/lua/luci/i18n
       cp -f "$TMP/luci/usr/share/luci/menu.d/luci-app-andeyproxy.json" /usr/share/luci/menu.d/
-      cp -f "$TMP/luci/usr/share/rpcd/acl.d/luci-app-andeyproxy.json" /usr/share/rpcd/acl.d/
+      [ ! -f "$ACL_FILE" ] || cp -p "$ACL_FILE" "$TMP/previous.acl"
+      install_guarded luci/usr/share/rpcd/acl.d/luci-app-andeyproxy.json "$ACL_FILE" 644
       cp -f "$TMP/luci/www/luci-static/resources/view/andeyproxy/"*.js /www/luci-static/resources/view/andeyproxy/
       cp -f "$TMP/luci/usr/lib/lua/luci/i18n/"andeyproxy.*.lmo /usr/lib/lua/luci/i18n/
       rm -rf /tmp/luci-indexcache /tmp/luci-indexcache.* /tmp/luci-modulecache /tmp/luci-modulecache.*
@@ -225,15 +264,20 @@ UCIEOF
     /etc/init.d/$BIN_NAME enable
     /etc/init.d/$BIN_NAME start ;;
   systemd)
-    cp -f "$TMP/andey-proxy.service" /etc/systemd/system/$BIN_NAME.service
-    chmod 644 /etc/systemd/system/$BIN_NAME.service
+    install_guarded andey-proxy.service /etc/systemd/system/$BIN_NAME.service 644
     systemctl daemon-reload
     systemctl enable --now "$BIN_NAME" ;;
   manual) echo "手动启动: $INSTALL_DIR/$BIN_NAME -cd $CONF_DIR" ;;
 esac
+# 服务启动后清单才生效：失败时旧文件会被还原，清单也须仍对应旧文件。
+# 此步在放弃回退副本之前，出错仍能恢复原程序。
+mv -f "$DOC_DIR/.files.sha256.new" "$DOC_DIR/files.sha256"
 if [ -n "$OLD_BINARY" ]; then mv -f "$OLD_BINARY" "$INSTALL_DIR/$BIN_NAME.previous"; OLD_BINARY=""; fi
 DONE=1
 echo "v${VERSION}安装完成；原账号、配置、设备密钥及证书保留"
+for file in $KEPT; do
+  echo "提示：$file 与原始版本不同，已保留你的修改；新版在 $DOC_DIR/，请自行对照合并" >&2
+done
 echo "后台：https://<设备IP>:16606；首次密码见LuCI设置页或$CONF_DIR/initial-password"
 echo "卸载：sudo andey-proxy-uninstall（会删除配置与证书）"
 exit 0

@@ -58,6 +58,16 @@ sudo grep -q '"state":"failed"' /etc/andey-proxy/update-status.json || fail "未
 sudo systemctl restart andey-proxy
 wait_http "恢复后的版本无法重启"
 
+echo "== 重新安装时保留改过的单元"
+UNIT=/etc/systemd/system/andey-proxy.service
+sudo sed -i 's#^ExecStart=.*#& -listen 127.0.0.1#' "$UNIT"
+sudo sh "$RUN" --pubkey "$WORK/key.pub" 2>&1 | tee "$WORK/reinstall.log"
+grep -q "$UNIT 与原始版本不同" "$WORK/reinstall.log" || fail "未提示保留了改过的单元"
+grep -q -- '^ExecStart=.* -listen 127.0.0.1$' "$UNIT" || fail "改过的单元被覆盖"
+cmp package/systemd/andey-proxy.service /usr/share/doc/andey-proxy/andey-proxy.service.new || fail "未提供新版单元"
+wait_http "保留改过的单元后无法访问后台"
+sudo ss -Hltnp 'sport = :16606' | grep -q '127.0.0.1:16606' || fail "后台没有只监听 127.0.0.1"
+
 echo "== 卸载"
 sudo andey-proxy-uninstall
 for path in /usr/bin/andey-proxy /etc/andey-proxy /etc/systemd/system/andey-proxy.service /usr/share/doc/andey-proxy; do
