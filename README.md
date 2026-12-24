@@ -130,6 +130,8 @@ When backing up or migrating the config directory, the `.key` file (the config e
 - Saving a site or forwarding rule is rolled back only when that same site or rule fails to start. Existing failures elsewhere are shown only in their own status.
 - Rate-limit token buckets and CC counters are bounded at 4096 entries each. Expired entries are pruned on an interval, not on every request, so saturation cannot turn into per-request whole-table scans. When a table is full, a low-count source is evicted instead of rejecting new visitors. CC counters aggregate IPv6 to /64.
 - TCP forwarding with several targets starts at a random one and tries the others when a connection fails. Request headers whose names contain underscores are not passed to CGI, so source information cannot be spoofed. HTTP health checks do not follow redirects; 3xx counts as alive.
+- Disabling or deleting a rule, or changing its entry point, backends or access control, closes its established WebSocket and other upgraded connections. Changes to only the name, rate limit, response headers or pool nodes keep them.
+- Hostname targets of UDP forwarding are resolved in the background and refreshed every 30 seconds; the previous address is kept when a refresh fails. Packets arriving before the first resolution completes are dropped.
 
 ### Google Authenticator two-factor authentication
 

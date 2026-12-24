@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -10,6 +11,8 @@ import (
 
 	"andey-proxy/internal/config"
 )
+
+const trapRetryDelay = 200 * time.Millisecond
 
 type TrapStatus struct {
 	Config    config.TCPTrap `json:"config"`
@@ -152,16 +155,36 @@ func (m *TrapManager) stop() {
 
 func (m *TrapManager) accept(addr string, ln net.Listener) {
 	defer m.wg.Done()
+	message := "诱捕监听" + addr + "暂时无法接受连接"
+	failing := false
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			m.mu.Lock()
-			if m.listeners[addr] == ln {
+			active := m.listeners[addr] == ln
+			if active && errors.Is(err, net.ErrClosed) {
 				delete(m.listeners, addr)
 				m.lastError = "诱捕监听" + addr + "已停止"
+				active = false
+			} else if active {
+				m.lastError = message
 			}
 			m.mu.Unlock()
-			return
+			if !active {
+				return
+			}
+			// 文件描述符耗尽、连接在握手后被重置等属于暂时错误，稍后重试而不是永久停止。
+			failing = true
+			time.Sleep(trapRetryDelay)
+			continue
+		}
+		if failing {
+			failing = false
+			m.mu.Lock()
+			if m.lastError == message {
+				m.lastError = ""
+			}
+			m.mu.Unlock()
 		}
 		host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
 		_ = conn.Close()

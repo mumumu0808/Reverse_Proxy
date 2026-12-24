@@ -465,6 +465,8 @@ func (s *Service) serveUDP(ctx context.Context, rule config.ForwardRule, ln *net
 	matcher := guard.CompileIP(rule.IPListMode, rule.IPList)
 	go func() { <-ctx.Done(); ln.Close() }()
 
+	resolver := newUDPResolver(ctx, rule.Targets)
+
 	// 会话表：客户端地址 -> 目标连接
 	sessions := make(map[string]*udpSession)
 	var mu sync.Mutex
@@ -562,7 +564,7 @@ func (s *Service) serveUDP(ctx context.Context, rule config.ForwardRule, ln *net
 				continue
 			}
 			target := pickTarget(rule.Targets)
-			taddr, err := net.ResolveUDPAddr("udp", target)
+			taddr, err := resolver.lookup(target)
 			if err != nil {
 				<-s.udpSlots
 				mu.Unlock()

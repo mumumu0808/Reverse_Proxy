@@ -428,3 +428,38 @@ func TestCommitFailureIsRetried(t *testing.T) {
 		t.Fatalf("无变更时不应重复提交, commits=%d", commits)
 	}
 }
+
+func TestPauseSyncsAllSourcesOnce(t *testing.T) {
+	m, cmds := newFakeManager(true, fixtureShow)
+	resume := m.Pause()
+	m.SetDesiredFrom(SourceWeb, []Rule{{Key: "site1", Port: 8080, Proto: "tcp"}})
+	if len(*cmds) != 0 {
+		t.Fatal("commands ran while paused:", *cmds)
+	}
+	m.SetDesiredFrom(SourceForward, []Rule{{Key: "fwd1", Port: 13389, Proto: "tcpudp"}})
+	resume()
+	if hasCmd(*cmds, "uci delete") || hasCmd(*cmds, "uci add") {
+		t.Fatal("unchanged rules were rewritten on startup:", *cmds)
+	}
+	if len(m.Rules()) != 2 {
+		t.Fatal("existing rules not restored:", m.Rules())
+	}
+}
+
+func TestFailedScanIsRetriedBeforeChanges(t *testing.T) {
+	m, cmds := newFakeManager(true, fixtureShow)
+	real, fail := m.execFn, true
+	m.execFn = func(name string, args ...string) (string, error) {
+		if fail {
+			return "", fmt.Errorf("uci locked")
+		}
+		return real(name, args...)
+	}
+	desired := []Rule{{Key: "site1", Port: 8080, Proto: "tcp"}, {Key: "fwd1", Port: 13389, Proto: "tcpudp"}}
+	m.SetDesiredFrom(SourceWeb, desired)
+	fail = false
+	m.SetDesiredFrom(SourceWeb, desired)
+	if hasCmd(*cmds, "uci add") || len(m.Rules()) != 2 {
+		t.Fatal("existing rules duplicated after a failed scan:", *cmds, m.Rules())
+	}
+}

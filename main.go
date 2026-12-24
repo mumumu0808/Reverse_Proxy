@@ -174,8 +174,10 @@ func main() {
 	fwdSvc.FW = fwMgr
 
 	acmeMgr.Start()
+	resumeFirewall := fwMgr.Pause()
 	webSvc.Start()
 	fwdSvc.Start()
+	resumeFirewall()
 	if err := protection.Trap.Reload(); err != nil {
 		log.Printf("启动TCP诱捕失败: %v", err)
 	}

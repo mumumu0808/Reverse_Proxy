@@ -372,13 +372,53 @@ func (ss *siteServer) closeHijackedConnections() {
 // trackedConn 包装被 Hijack 的连接：登记到站点表，关闭时自动移除。
 type trackedConn struct {
 	net.Conn
-	ss *siteServer
+	ss   *siteServer
+	rule *config.SubRule // 建立连接时命中的规则，可为 nil
 }
 
 func (c *trackedConn) Close() error {
 	err := c.Conn.Close()
 	c.ss.hijacked.Delete(c)
 	return err
+}
+
+// streamRevoked 判断升级连接（WebSocket 等）所依据的规则是否已停用、删除，
+// 或改变了入口、目标与访问控制。仅改名称、限速、响应头等不影响既有连接；
+// 后端池内的节点调整也不会中断连接。
+func (ss *siteServer) streamRevoked(c *trackedConn) bool {
+	if c.rule == nil {
+		return false
+	}
+	site := ss.siteSnapshot()
+	for i := range site.Rules {
+		if site.Rules[i].ID == c.rule.ID {
+			return !reflect.DeepEqual(streamRuleKey(&site.Rules[i]), streamRuleKey(c.rule))
+		}
+	}
+	return true
+}
+
+func streamRuleKey(r *config.SubRule) config.SubRule {
+	key := config.SubRule{
+		Enabled: r.Enabled, Type: r.Type, FrontendHost: r.FrontendHost, FrontendPath: r.FrontendPath,
+		BackendPoolID: r.BackendPoolID, PolicyID: r.PolicyID, AccessGroupID: r.AccessGroupID,
+		BasicAuth: r.BasicAuth, AuthUser: r.AuthUser, AuthPass: r.AuthPass,
+		IPListMode: r.IPListMode, IPList: r.IPList, UAListMode: r.UAListMode, UAList: r.UAList,
+	}
+	if r.BackendPoolID == "" {
+		key.Backends = r.Backends
+	}
+	return key
+}
+
+// closeRevokedStreams 关闭规则变更后不再有效的升级连接。
+func (ss *siteServer) closeRevokedStreams() {
+	ss.hijacked.Range(func(key, _ any) bool {
+		if conn, ok := key.(*trackedConn); ok && ss.streamRevoked(conn) {
+			_ = conn.Close()
+		}
+		return true
+	})
 }
 
 func (ss *siteServer) siteSnapshot() config.Site {
@@ -459,6 +499,7 @@ func (ss *siteServer) updateSite(site config.Site) {
 	for _, h := range retired {
 		h.shutdown()
 	}
+	ss.closeRevokedStreams()
 }
 
 // cloneSite creates an immutable runtime snapshot. A shallow struct copy would
