@@ -62,7 +62,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 			api.Fail(w, 500, "保存配置失败")
 			return
 		}
-		if err := svc.Reload(); err != nil {
+		if err := svc.ReloadRule(rule.ID); err != nil {
 			// 监听启动失败（如端口被占用）：回滚新增的规则
 			_ = cfg.Update(func(c *config.Config) error {
 				for i := range c.Forwards {
@@ -129,7 +129,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 			api.Fail(w, 500, "保存配置失败")
 			return
 		}
-		if reloadErr := svc.Reload(); reloadErr != nil {
+		if reloadErr := svc.ReloadRule(id); reloadErr != nil {
 			rollbackErr := cfg.Update(func(c *config.Config) error {
 				for i := range c.Forwards {
 					if c.Forwards[i].ID == id {
@@ -199,7 +199,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 			api.Fail(w, 500, "保存配置失败")
 			return
 		}
-		if reloadErr := svc.Reload(); reloadErr != nil {
+		if reloadErr := svc.ReloadRule(id); reloadErr != nil {
 			rollbackErr := cfg.Update(func(c *config.Config) error {
 				for i := range c.Forwards {
 					if c.Forwards[i].ID == id {

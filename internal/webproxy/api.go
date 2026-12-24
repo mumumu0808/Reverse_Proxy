@@ -195,7 +195,7 @@ func (h *apiHandler) create(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, 500, "保存配置失败")
 		return
 	}
-	if err := h.svc.Reload(); err != nil {
+	if err := h.svc.ReloadSite(site.ID); err != nil {
 		_ = h.cfg.Update(func(c *config.Config) error {
 			for i := range c.Sites {
 				if c.Sites[i].ID == site.ID {
@@ -284,7 +284,7 @@ func (h *apiHandler) update(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, 500, "保存配置失败")
 		return
 	}
-	if reloadErr := h.svc.Reload(); reloadErr != nil {
+	if reloadErr := h.svc.ReloadSite(id); reloadErr != nil {
 		rollbackErr := h.cfg.Update(func(c *config.Config) error {
 			for i := range c.Sites {
 				if c.Sites[i].ID == id {
@@ -440,7 +440,7 @@ func (h *apiHandler) toggle(w http.ResponseWriter, r *http.Request) {
 		api.Fail(w, 500, "保存配置失败")
 		return
 	}
-	if reloadErr := h.svc.Reload(); reloadErr != nil {
+	if reloadErr := h.svc.ReloadSite(id); reloadErr != nil {
 		rollbackErr := h.cfg.Update(func(c *config.Config) error {
 			for i := range c.Sites {
 				if c.Sites[i].ID == id {
@@ -723,7 +723,7 @@ func (h *apiHandler) mutateRules(w http.ResponseWriter, req *http.Request, siteI
 		}
 		return nil, false
 	}
-	if reloadErr := h.svc.Reload(); reloadErr != nil {
+	if reloadErr := h.svc.ReloadSite(siteID); reloadErr != nil {
 		rollbackErr := h.cfg.Update(func(c *config.Config) error {
 			for i := range c.Sites {
 				if c.Sites[i].ID == siteID {

@@ -43,6 +43,26 @@ func (b davUploadBody) Read(p []byte) (int, error) {
 	return n, e
 }
 
+// davReadTimeout 是 WebDAV 请求体的读取期限；PUT 每收到数据即顺延，其他方法为总时限。
+var davReadTimeout = 60 * time.Second
+
+// davProgressBody 在每次读取前顺延读期限，使持续传输的大文件不受总时长限制，
+// 停滞的上传仍会超时。请求体读完即清除期限，避免影响后续处理。
+type davProgressBody struct {
+	io.ReadCloser
+	controller *http.ResponseController
+	timeout    time.Duration
+}
+
+func (b davProgressBody) Read(p []byte) (int, error) {
+	_ = b.controller.SetReadDeadline(time.Now().Add(b.timeout))
+	n, e := b.ReadCloser.Read(p)
+	if e == io.EOF {
+		_ = b.controller.SetReadDeadline(time.Time{})
+	}
+	return n, e
+}
+
 type atomicDAVFile struct {
 	*os.File
 	root         *os.Root
@@ -383,16 +403,16 @@ func webDAVHandler(rule config.SubRule) http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, int64(limit)<<20)
+		controller := http.NewResponseController(w)
 		if r.Method == "PUT" || r.Method == "COPY" || r.Method == "MOVE" {
 			state := &davWriteState{copy: r.Method == "COPY", move: r.Method == "MOVE"}
 			r = r.WithContext(context.WithValue(r.Context(), davWriteKey{}, state))
 			if r.Method == "PUT" {
-				r.Body = davUploadBody{r.Body, state}
+				r.Body = davUploadBody{davProgressBody{r.Body, controller, davReadTimeout}, state}
 			}
 			w = &davStatusWriter{ResponseWriter: w, state: state}
 		}
-		controller := http.NewResponseController(w)
-		_ = controller.SetReadDeadline(time.Now().Add(60 * time.Second))
+		_ = controller.SetReadDeadline(time.Now().Add(davReadTimeout))
 		defer controller.SetReadDeadline(time.Time{})
 		(&webdav.Handler{Prefix: prefix, FileSystem: rootedDAV{root}, LockSystem: locks}).ServeHTTP(w, r)
 	})

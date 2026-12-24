@@ -195,7 +195,7 @@ func (ss *siteServer) guardMiddleware() middleware {
 			if corsPreflight(r, rule.CORS) {
 				guardRule.BasicAuth = false
 			}
-			if !checkRuleGuard(w, r, &guardRule, ss.logs, ss.ipGuardFor(rule)) {
+			if !checkRuleGuard(w, r, &guardRule, ss.logs, ss.authLimiter, ss.ipGuardFor(rule)) {
 				if !ss.ipGuardFor(rule).Allow(clientIP(r)) {
 					ss.protection.RecordRejection(clientIP(r), "web", rule.ID, "本地IP名单拒绝")
 				} else if !guard.AllowUA(rule.UAListMode, rule.UAList, r.UserAgent()) {

@@ -73,6 +73,7 @@ type siteServer struct {
 	ln               net.Listener
 	logs             *forward.RingLog
 	limiter          *ruleLimiter
+	authLimiter      *basicAuthLimiter // BasicAuth 失败锁定（测试直接构造时可为 nil）
 	protection       *guard.Engine
 	poolAdmissionFor func(string) *poolAdmission
 
@@ -163,7 +164,23 @@ func (s *Service) Stop() {
 
 // Reload 按当前配置增量调整监听器：
 // 新增/重新启用 → 启动；删除/禁用/配置变化/处于错误状态 → 重启或停止。
+// 返回任一站点的启动错误；只关心单个站点的调用方应使用 ReloadSite。
 func (s *Service) Reload() error {
+	for _, err := range s.reload() {
+		return err
+	}
+	return nil
+}
+
+// ReloadSite 与 Reload 同样调整全部监听器，但只返回指定站点自身的错误：
+// 其他站点的既有故障（如端口被外部程序占用）不应让本次修改被回滚，
+// 它们的状态仍由 SiteStatus 与隧道状态反映。
+func (s *Service) ReloadSite(id string) error {
+	return s.reload()[id]
+}
+
+// reload 调整监听器并返回各站点的启动错误（站点 ID → 错误）。
+func (s *Service) reload() map[string]error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 	s.cfg.RLock()
@@ -177,7 +194,7 @@ func (s *Service) Reload() error {
 
 	var toStop []*siteServer
 	var toStart []config.Site
-	var firstErr error
+	errs := make(map[string]error)
 
 	s.mu.Lock()
 	for id, ss := range s.sites {
@@ -223,17 +240,19 @@ func (s *Service) Reload() error {
 	}
 	s.mu.Lock()
 	for _, site := range toStart {
-		if err := s.startLocked(site); err != nil && firstErr == nil {
-			firstErr = err
+		if err := s.startLocked(site); err != nil {
+			errs[site.ID] = err
 		}
 	}
 	s.mu.Unlock()
 	s.syncFirewall()
-	if err := s.SyncTunnelOrigins(); err != nil && firstErr == nil {
-		firstErr = err
+	for id, err := range s.syncTunnelOrigins() {
+		if errs[id] == nil {
+			errs[id] = err
+		}
 	}
 	s.reloadRuleHealth()
-	return firstErr
+	return errs
 }
 
 // syncFirewall 按当前配置向防火墙管理器上报 web 来源的期望放行集合：
@@ -268,6 +287,7 @@ func (s *Service) startLocked(site config.Site) error {
 		site:             site,
 		logs:             forward.NewRingLog(300),
 		limiter:          newRuleLimiter(),
+		authLimiter:      newBasicAuthLimiter(),
 		protection:       s.Protection,
 		poolAdmissionFor: s.poolAdmissionFor,
 		revHandler:       make(map[string]http.Handler),

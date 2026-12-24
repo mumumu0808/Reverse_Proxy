@@ -183,33 +183,33 @@ func TestGuardIPUAAndBasicAuth(t *testing.T) {
 	// IP 白名单只使用直连地址，客户端伪造 XFF 不能绕过。
 	rule := &config.SubRule{Name: "g", IPListMode: "whitelist", IPList: []string{"10.0.0.0/8"}}
 	rec := newRecorder()
-	if checkRuleGuard(rec, newReq("10.1.2.3, 1.1.1.1", ""), rule, newTestRingLog()) {
+	if checkRuleGuard(rec, newReq("10.1.2.3, 1.1.1.1", ""), rule, newTestRingLog(), nil) {
 		t.Fatal("伪造 XFF 不应绕过直连 IP 白名单")
 	}
 	rule.IPList = []string{"127.0.0.1"}
 	rec = newRecorder()
-	if !checkRuleGuard(rec, newReq("203.0.113.9", ""), rule, newTestRingLog()) {
+	if !checkRuleGuard(rec, newReq("203.0.113.9", ""), rule, newTestRingLog(), nil) {
 		t.Fatal("直连 IP 在白名单时应放行")
 	}
 
 	// UA 黑名单
 	rule = &config.SubRule{Name: "g", UAListMode: "blacklist", UAList: []string{"badbot"}}
 	rec = newRecorder()
-	if checkRuleGuard(rec, newReq("", "BadBot/1.0"), rule, newTestRingLog()) {
+	if checkRuleGuard(rec, newReq("", "BadBot/1.0"), rule, newTestRingLog(), nil) {
 		t.Fatal("黑名单 UA 应拦截")
 	}
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("UA 拦截应为 403, got %d", rec.Code)
 	}
 	rec = newRecorder()
-	if !checkRuleGuard(rec, newReq("", "Mozilla/5.0"), rule, newTestRingLog()) {
+	if !checkRuleGuard(rec, newReq("", "Mozilla/5.0"), rule, newTestRingLog(), nil) {
 		t.Fatal("正常 UA 应放行")
 	}
 
 	// BasicAuth：失败 401 + WWW-Authenticate，成功放行
 	rule = &config.SubRule{Name: "g", BasicAuth: true, AuthUser: "u", AuthPass: "p"}
 	rec = newRecorder()
-	if checkRuleGuard(rec, newReq("", ""), rule, newTestRingLog()) {
+	if checkRuleGuard(rec, newReq("", ""), rule, newTestRingLog(), nil) {
 		t.Fatal("无凭据应拦截")
 	}
 	if rec.Code != http.StatusUnauthorized {
@@ -221,13 +221,13 @@ func TestGuardIPUAAndBasicAuth(t *testing.T) {
 	req := newReq("", "")
 	req.SetBasicAuth("u", "p")
 	rec = newRecorder()
-	if !checkRuleGuard(rec, req, rule, newTestRingLog()) {
+	if !checkRuleGuard(rec, req, rule, newTestRingLog(), nil) {
 		t.Fatal("凭据正确应放行")
 	}
 	req = newReq("", "")
 	req.SetBasicAuth("u", "wrong")
 	rec = newRecorder()
-	if checkRuleGuard(rec, req, rule, newTestRingLog()) {
+	if checkRuleGuard(rec, req, rule, newTestRingLog(), nil) {
 		t.Fatal("密码错误应拦截")
 	}
 }

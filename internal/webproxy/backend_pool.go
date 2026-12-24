@@ -2,6 +2,7 @@ package webproxy
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -169,9 +170,10 @@ func (h *apiHandler) registerBackendPools(r chi.Router) {
 				api.Fail(w, code, err.Error())
 				return
 			}
+			// 后端池变更不会新建监听器：此处的错误只可能来自既有故障的站点，
+			// 不代表本次保存失败，状态由站点列表反映。
 			if err := h.svc.Reload(); err != nil {
-				api.Fail(w, 500, "后端池已保存，运行重载失败")
-				return
+				log.Printf("[webproxy] 后端池已保存，仍有站点未能启动: %v", err)
 			}
 			api.OK(w, p)
 		}

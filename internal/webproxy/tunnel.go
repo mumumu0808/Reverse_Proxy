@@ -117,6 +117,14 @@ func (s *Service) tunnelHandler(siteID string) http.Handler {
 
 // SyncTunnelOrigins reconciles local listeners only; it never contacts Cloudflare.
 func (s *Service) SyncTunnelOrigins() error {
+	for _, err := range s.syncTunnelOrigins() {
+		return err
+	}
+	return nil
+}
+
+// syncTunnelOrigins 返回各站点的本机入口创建错误（站点 ID → 错误）。
+func (s *Service) syncTunnelOrigins() map[string]error {
 	s.tunnelMu.Lock()
 	defer s.tunnelMu.Unlock()
 	if s.tunnelOrigins == nil {
@@ -140,7 +148,7 @@ func (s *Service) SyncTunnelOrigins() error {
 			delete(s.tunnelOrigins, id)
 		}
 	}
-	var firstErr error
+	errs := make(map[string]error)
 	for id := range want {
 		if s.tunnelOrigins[id] != nil {
 			continue
@@ -148,14 +156,12 @@ func (s *Service) SyncTunnelOrigins() error {
 		origin, err := s.createTunnelOrigin(id)
 		if err != nil {
 			s.tunnelErrors[id] = "隧道本机入口创建失败: " + err.Error()
-			if firstErr == nil {
-				firstErr = err
-			}
+			errs[id] = err
 			continue
 		}
 		s.tunnelOrigins[id] = origin
 	}
-	return firstErr
+	return errs
 }
 
 func (s *Service) createTunnelOrigin(id string) (*tunnelOrigin, error) {

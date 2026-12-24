@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -243,16 +244,52 @@ func (e *Engine) InspectHTTP(w http.ResponseWriter, r *http.Request, ip, entity 
 	}
 	settings := chosen.conf.WAF
 	observe := settings.DetectionOnly
+	waf, err := prepareWAF()
+	if err != nil {
+		http.Error(w, "503 WAF unavailable", 503)
+		return false
+	}
+	// 先读完请求体再占用检测名额：读取速度由客户端决定，持有名额读取会让
+	// 少量慢速上传占满全部名额，使所有启用 WAF 的站点返回 503。
+	limit := int64(bodyLimitKiB) << 10
+	var body []byte
+	if r.Body != nil && r.Body != http.NoBody {
+		release, ok := wafBodies.acquire(ip)
+		if !ok {
+			http.Error(w, "503 WAF capacity reached", 503)
+			return false
+		}
+		defer release()
+		controller := http.NewResponseController(w)
+		_ = controller.SetReadDeadline(time.Now().Add(wafBodyTimeout))
+		original := r.Body
+		var readErr error
+		body, readErr = wafBodies.read(original, limit+1)
+		defer wafBodies.free(int64(len(body)))
+		_ = controller.SetReadDeadline(time.Time{})
+		r.Body = restoredBody{Reader: io.MultiReader(bytes.NewReader(body), original), original: original}
+		if errors.Is(readErr, errWAFBodyBudget) {
+			http.Error(w, "503 WAF capacity reached", 503)
+			return false
+		}
+		if readErr != nil {
+			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体读取失败", observe)
+			http.Error(w, "400 Request body could not be read", 400)
+			return false
+		}
+		if int64(len(body)) > limit {
+			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体超过检测上限", observe)
+			if !observe {
+				http.Error(w, "413 Request body exceeds WAF limit", 413)
+				return false
+			}
+		}
+	}
 	select {
 	case wafTransactions <- struct{}{}:
 		defer func() { <-wafTransactions }()
 	default:
 		http.Error(w, "503 WAF capacity reached", 503)
-		return false
-	}
-	waf, err := prepareWAF()
-	if err != nil {
-		http.Error(w, "503 WAF unavailable", 503)
 		return false
 	}
 	tx := waf.NewTransaction()
@@ -273,28 +310,8 @@ func (e *Engine) InspectHTTP(w http.ResponseWriter, r *http.Request, ip, entity 
 		}
 	}
 	interrupted := tx.ProcessRequestHeaders() != nil
-	limit := int64(bodyLimitKiB) << 10
-	if !interrupted && r.Body != nil && r.Body != http.NoBody {
-		controller := http.NewResponseController(w)
-		_ = controller.SetReadDeadline(time.Now().Add(10 * time.Second))
-		original := r.Body
-		body, readErr := io.ReadAll(io.LimitReader(original, limit+1))
-		_ = controller.SetReadDeadline(time.Time{})
-		r.Body = restoredBody{Reader: io.MultiReader(bytes.NewReader(body), original), original: original}
-		if readErr != nil {
-			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体读取失败", observe)
-			http.Error(w, "400 Request body could not be read", 400)
-			return false
-		}
-		if int64(len(body)) > limit {
-			e.wafEvent(ip, entity, chosen.conf.ID, "WAF请求体超过检测上限", observe)
-			if !observe {
-				http.Error(w, "413 Request body exceeds WAF limit", 413)
-				return false
-			}
-			body = body[:limit]
-		}
-		_, _, err = tx.WriteRequestBody(body)
+	if !interrupted && len(body) > 0 {
+		_, _, err = tx.WriteRequestBody(body[:min(int64(len(body)), limit)])
 	}
 	if !interrupted && err == nil {
 		_, err = tx.ProcessRequestBody()
