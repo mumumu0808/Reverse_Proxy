@@ -76,7 +76,14 @@
         ></el-table
       >
     </div>
-    <el-dialog v-model="editOpen" :title="$t('tunnel.saveRoute')" width="min(560px, 95vw)" append-to-body>
+    <el-dialog
+      v-model="editOpen"
+      :close-on-click-modal="false"
+      :before-close="editGuard.beforeClose"
+      :title="$t('tunnel.saveRoute')"
+      width="min(560px, 95vw)"
+      append-to-body
+    >
       <el-form label-position="top">
         <el-form-item :label="$t('tunnel.hostname')"
           ><el-input v-model="form.hostname" placeholder="app.example.com"
@@ -124,6 +131,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import request from '../api'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { ElDrawer } from 'element-plus'
 const props = defineProps({
   instance: { type: Object, required: true },
@@ -144,6 +152,10 @@ const loading = ref(false),
   saving = ref(false),
   editOpen = ref(false),
   form = ref({})
+const editGuard = useUnsavedGuard(
+  () => editOpen.value,
+  () => form.value
+)
 const path = `/api/tunnels/instances/${props.instance.id}/routes`
 async function load() {
   loading.value = true

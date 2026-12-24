@@ -3,6 +3,8 @@
   <el-dialog
     class="workspace-dialog site-dialog"
     v-model="dialog.visible"
+    :close-on-click-modal="false"
+    :before-close="beforeClose"
     :title="dialog.isEdit ? $t('webService.editSite') : $t('webService.addSiteTitle')"
     width="min(720px, 94vw)"
     destroy-on-close
@@ -209,7 +211,7 @@ const siteRules = computed(() => ({
   ]
 }))
 
-const { formRef, dialog, open, submit } = useCrudDialog({
+const { formRef, dialog, open, submit, beforeClose } = useCrudDialog({
   emptyForm,
   fromRow: (row) => ({
     id: row.id,

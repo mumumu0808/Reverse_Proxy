@@ -292,6 +292,10 @@ h2 {
   color: var(--ap-muted);
   font-size: 13px;
 }
+/* 浏览器默认按父级 0.83 倍缩小，嵌套后会低于可读大小。 */
+small {
+  font-size: 12px;
+}
 .numeric {
   letter-spacing: -0.025em;
 }

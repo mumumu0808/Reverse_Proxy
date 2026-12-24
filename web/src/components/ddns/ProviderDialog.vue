@@ -2,6 +2,8 @@
   <!-- 凭据对话框 -->
   <el-dialog
     v-model="dialog.visible"
+    :close-on-click-modal="false"
+    :before-close="beforeClose"
     :title="dialog.isEdit ? $t('ddns.editProvider') : $t('ddns.addProviderTitle')"
     width="480px"
     destroy-on-close
@@ -83,7 +85,8 @@ const {
   formRef,
   dialog,
   open: openDialog,
-  submit
+  submit,
+  beforeClose
 } = useCrudDialog({
   emptyForm,
   fromRow: (row) => ({

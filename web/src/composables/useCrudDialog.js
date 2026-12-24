@@ -3,16 +3,22 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
+import { useUnsavedGuard } from './useUnsavedGuard'
 
 export function useCrudDialog({ emptyForm, fromRow = (row) => ({ ...row }), onSubmit, onSaved }) {
   const { t } = useI18n()
   const formRef = ref()
   const dialog = reactive({ visible: false, isEdit: false, saving: false, form: emptyForm() })
+  const guard = useUnsavedGuard(
+    () => dialog.visible,
+    () => dialog.form
+  )
 
   function open(row) {
     dialog.isEdit = !!row
     dialog.form = row ? fromRow(row) : emptyForm()
     dialog.visible = true
+    guard.track()
   }
 
   async function submit() {
@@ -30,5 +36,5 @@ export function useCrudDialog({ emptyForm, fromRow = (row) => ({ ...row }), onSu
     }
   }
 
-  return { formRef, dialog, open, submit }
+  return { formRef, dialog, open, submit, beforeClose: guard.beforeClose }
 }

@@ -84,7 +84,7 @@
         <div v-for="event in events" :key="event.time + event.type + event.message">
           <el-tag :type="levelTagType(event.level)" size="small">{{ typeLabel(event.type) }}</el-tag>
           <div>
-            <b>{{ event.message }}</b
+            <b>{{ serverText(event.message) }}</b
             ><small v-if="event.entity">{{ event.entity }}</small>
           </div>
           <time>{{ formatTime(event.time) }}</time>
@@ -96,6 +96,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="dialogOpen"
+      :close-on-click-modal="false"
+      :before-close="guard.beforeClose"
       :title="$t('notifications.telegram.dialogTitle')"
       width="520px"
     >
@@ -147,6 +149,8 @@ import request from '../api'
 import WorkspaceHeader from '../components/WorkspaceHeader.vue'
 import { formatTime } from '../utils/format'
 import { useIntervalFn } from '../composables/useIntervalFn'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { serverText } from '../locales/server-text'
 
 const { t } = useI18n()
 const loading = ref(false),
@@ -163,6 +167,10 @@ const form = reactive({
   types: [],
   telegram: { enabled: false, botToken: '', clearBotToken: false, chatId: '', messageThreadId: 0 }
 })
+const guard = useUnsavedGuard(
+  () => dialogOpen.value,
+  () => form
+)
 const allTypes = ['cert', 'ddns', 'site', 'forward', 'tunnel']
 const telegramActive = computed(() => settings.telegram.enabled && settings.telegram.configured)
 const displayedTypes = computed(() => (settings.types.length ? settings.types : allTypes))

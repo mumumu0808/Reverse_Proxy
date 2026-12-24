@@ -34,6 +34,11 @@
       <el-empty v-else :description="$t('webService.empty')" :image-size="60" />
     </section>
 
+    <el-alert v-if="serviceCGI.length" type="warning" :closable="false" show-icon class="cgi-notice">
+      <template #title>{{ labels.cgiNotice.replace('{n}', serviceCGI.length) }}</template>
+      <el-button size="small" :loading="cgiSwitching" @click="switchCGI">{{ labels.cgiSwitch }}</el-button>
+    </el-alert>
+
     <section v-if="activeSite" class="rules-panel">
       <header class="site-toolbar">
         <div class="site-identity">
@@ -54,19 +59,22 @@
             chartExpanded ? labels.hideChart : labels.showChart
           }}</el-button>
           <el-button @click="openSiteDialog(activeSite)">{{ $t('common.edit') }}</el-button>
-          <el-button @click="discoveryRef.open()">{{
-            locale.startsWith('zh') ? '发现内网服务' : 'Discover LAN services'
-          }}</el-button>
           <el-switch
             :aria-label="activeSite.name + ' · ' + labels.enabled"
             :model-value="activeSite.enabled"
             @change="toggleSite(activeSite)"
           />
-          <el-popconfirm :title="$t('webService.deleteConfirm')" @confirm="deleteSite(activeSite)">
-            <template #reference
-              ><el-button type="danger" plain>{{ $t('common.delete') }}</el-button></template
+          <el-dropdown trigger="click" @command="siteCommand">
+            <el-button class="site-more" :aria-label="labels.more + ' · ' + activeSite.name">•••</el-button>
+            <template #dropdown
+              ><el-dropdown-menu
+                ><el-dropdown-item command="discover">{{ labels.discover }}</el-dropdown-item
+                ><el-dropdown-item command="delete" divided class="danger-item">{{
+                  labels.deleteSite
+                }}</el-dropdown-item></el-dropdown-menu
+              ></template
             >
-          </el-popconfirm>
+          </el-dropdown>
           <el-button type="primary" @click="openRuleDialog()">＋ {{ $t('webService.addRule') }}</el-button>
         </div>
       </header>
@@ -91,8 +99,11 @@
         <span
           >{{ $t('webService.activeConnections') }} <b>{{ siteStats.active || 0 }}</b></span
         >
-        <span :class="{ danger: siteErrors > 0 }"
-          >{{ $t('webService.errors') }} <b>{{ siteErrors }}</b></span
+        <span :title="labels.clientErrors"
+          >4xx <b>{{ siteStats.status4xx || 0 }}</b></span
+        >
+        <span :class="{ danger: siteStats.status5xx > 0 }" :title="labels.serverErrors"
+          >5xx <b>{{ siteStats.status5xx || 0 }}</b></span
         >
       </div>
 
@@ -173,7 +184,11 @@
             <div class="rule-name">
               <b :title="rule.name">{{ rule.name }}</b
               ><small
-                >{{ ruleTypeText(rule.type) }}<template v-if="rule.group"> · {{ rule.group }}</template></small
+                ><span v-if="runsAsService(rule)" class="cgi-service" :title="labels.cgiServiceTip">{{
+                  labels.cgiService
+                }}</span
+                ><template v-else>{{ ruleTypeText(rule.type) }}</template
+                ><template v-if="rule.group"> · {{ rule.group }}</template></small
               >
             </div>
             <div class="rule-guard">
@@ -198,8 +213,11 @@
               <span :title="$t('webService.activeConnections')"
                 >↔ <b>{{ ruleStats(rule.id).active || 0 }}</b></span
               >
-              <span :class="{ danger: ruleErrors(rule.id) > 0 }" :title="$t('webService.errors')"
-                >⚠ <b>{{ ruleErrors(rule.id) }}</b></span
+              <span :title="labels.clientErrors"
+                >4xx <b>{{ ruleStats(rule.id).status4xx || 0 }}</b></span
+              >
+              <span :class="{ danger: ruleStats(rule.id).status5xx > 0 }" :title="labels.serverErrors"
+                >5xx <b>{{ ruleStats(rule.id).status5xx || 0 }}</b></span
               >
               <el-tooltip v-for="b in ruleBackends(rule.id)" :key="b.backend" placement="top">
                 <template #content>
@@ -208,7 +226,9 @@
                     {{ b.activeCheck ? $t('webService.healthActive') : $t('webService.healthPassive')
                     }}<template v-if="b.lastCheck"> · {{ formatTime(b.lastCheck * 1000) }}</template>
                   </div>
-                  <div v-if="b.lastError" style="max-width: 260px; white-space: normal">{{ b.lastError }}</div>
+                  <div v-if="b.lastError" style="max-width: 260px; white-space: normal">
+                    {{ serverText(b.lastError) }}
+                  </div>
                 </template>
                 <el-tag
                   :type="b.up ? 'success' : 'danger'"
@@ -285,9 +305,10 @@
 import BackendPoolManager from '../components/webservice/BackendPoolManager.vue'
 import ServiceDiscovery from '../components/webservice/ServiceDiscovery.vue'
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
+import { serverText } from '../locales/server-text'
 import { formatTime } from '../utils/format'
 import { calculateTrafficRates } from '../utils/traffic'
 import { seriesToChartData } from '../utils/series'
@@ -324,7 +345,19 @@ const labels = computed(() =>
         protection: '防护',
         route: '域名 / 路径 → 目标',
         traffic: '收发流量',
-        health: '活动 / 错误',
+        health: '活动 / 异常响应',
+        clientErrors: '4xx：请求的页面不存在、未登录或被拒绝等，通常不是服务故障',
+        serverErrors: '5xx：后端或代理出错，需要检查',
+        more: '更多操作',
+        discover: '发现内网服务',
+        deleteSite: '删除站点',
+        cgiService: 'CGI · 服务身份',
+        cgiServiceTip: '脚本以服务身份运行，通常是 root',
+        cgiNotice: '{n} 条 CGI 规则仍以服务身份（通常是 root）运行，脚本漏洞可能影响整个系统。',
+        cgiSwitch: '全部改为低权限',
+        cgiConfirm:
+          '将改用无特权账号 nobody 运行：{names}。需要修改系统设置的脚本会失效；目录和入口文件须允许其他用户读取和执行。之后可在规则中逐条改回。',
+        cgiDone: '已改为低权限运行',
         actions: '操作',
         local: '规则控制',
         site: '继承站点',
@@ -349,7 +382,20 @@ const labels = computed(() =>
         protection: 'Protection',
         route: 'Host / path → target',
         traffic: 'Traffic',
-        health: 'Active / errors',
+        health: 'Active / error replies',
+        clientErrors: '4xx: page not found, not signed in or refused. Usually not a service fault',
+        serverErrors: '5xx: the backend or proxy failed and needs attention',
+        more: 'More actions',
+        discover: 'Discover LAN services',
+        deleteSite: 'Delete site',
+        cgiService: 'CGI · service identity',
+        cgiServiceTip: 'The script runs with the service identity, usually root',
+        cgiNotice:
+          '{n} CGI rule(s) still run with the service identity (usually root). A script flaw could affect the whole system.',
+        cgiSwitch: 'Switch all to unprivileged',
+        cgiConfirm:
+          'These rules will run as the unprivileged user nobody: {names}. Scripts that change system settings will stop working, and the directory and entry file must be readable and executable by other users. You can change each rule back later.',
+        cgiDone: 'The rules now run unprivileged',
         actions: 'Actions',
         local: 'Rule controls',
         site: 'Site policy',
@@ -401,7 +447,6 @@ const emptyStats = () => ({
 })
 const siteStats = computed(() => stats.value[selectedSiteId.value] || emptyStats())
 const siteRate = computed(() => rates.value[selectedSiteId.value] || { bytesIn: 0, bytesOut: 0 })
-const siteErrors = computed(() => (siteStats.value.status4xx || 0) + (siteStats.value.status5xx || 0))
 
 function siteStatusText(row) {
   if (!row.enabled) return t('webService.statusDisabled')
@@ -448,10 +493,6 @@ function ruleStats(ruleID) {
 }
 function ruleRate(ruleID) {
   return siteRate.value.rules?.[ruleID] || { bytesIn: 0, bytesOut: 0 }
-}
-function ruleErrors(ruleID) {
-  const value = ruleStats(ruleID)
-  return (value.status4xx || 0) + (value.status5xx || 0)
 }
 function ruleBackends(ruleID) {
   return ruleStats(ruleID).backends || []
@@ -556,6 +597,22 @@ async function toggleSite(row) {
   }
 }
 
+async function siteCommand(command) {
+  const site = activeSite.value
+  if (command === 'discover') return discoveryRef.value.open()
+  try {
+    await ElMessageBox.confirm(`${site.name}: ${t('webService.deleteConfirm')}`, labels.value.deleteSite, {
+      type: 'warning',
+      confirmButtonText: t('common.delete'),
+      cancelButtonText: t('common.cancel'),
+      confirmButtonClass: 'el-button--danger'
+    })
+  } catch {
+    return
+  }
+  await deleteSite(site)
+}
+
 async function deleteSite(row) {
   try {
     await request.delete(`/api/sites/${row.id}`, { headers: { 'If-Match': String(row.revision ?? 0) } })
@@ -591,6 +648,38 @@ async function deleteRule(rule) {
   })
   ElMessage.success(t('common.deleted'))
   await load(false)
+}
+
+// ---------- CGI 执行身份 ----------
+const runsAsService = (rule) => rule.type === 'cgi' && !rule.cgiRunAs
+const serviceCGI = computed(() =>
+  sites.value.flatMap((site) => site.rules.filter(runsAsService).map((rule) => `${site.name} / ${rule.name}`))
+)
+const cgiSwitching = ref(false)
+async function switchCGI() {
+  try {
+    await ElMessageBox.confirm(
+      labels.value.cgiConfirm.replace('{names}', () => serviceCGI.value.join(', ')),
+      labels.value.cgiSwitch,
+      { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') }
+    )
+  } catch {
+    return
+  }
+  cgiSwitching.value = true
+  try {
+    for (const site of sites.value.filter((site) => site.rules.some(runsAsService))) {
+      await request.post(`/api/sites/${site.id}/rules/cgi-unprivileged`, null, {
+        headers: { 'If-Match': String(site.revision ?? 0) }
+      })
+    }
+    ElMessage.success(labels.value.cgiDone)
+  } catch {
+    // 拦截器已提示；重新读取后，未切换的规则会继续显示提醒
+  } finally {
+    cgiSwitching.value = false
+    await load(false)
+  }
 }
 
 const dragIndex = ref(-1)
@@ -766,7 +855,7 @@ onMounted(async () => {
 }
 .eyebrow {
   color: var(--ap-accent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -816,7 +905,7 @@ onMounted(async () => {
 .site-tab-copy small {
   margin-top: 3px;
   color: var(--ap-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .rule-count {
   display: grid;
@@ -867,7 +956,7 @@ onMounted(async () => {
   display: block;
   margin-top: 2px;
   color: var(--ap-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .toolbar-actions {
   justify-content: flex-end;
@@ -936,7 +1025,7 @@ onMounted(async () => {
 .rule-list-heading p {
   margin: 4px 0 0;
   color: var(--ap-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .rule-list {
   padding: 0 12px 14px;
@@ -993,7 +1082,7 @@ onMounted(async () => {
 .rule-name small {
   margin-top: 4px;
   color: var(--ap-accent);
-  font-size: 11px;
+  font-size: 12px;
 }
 .rule-guard span {
   display: inline-block;
@@ -1001,7 +1090,7 @@ onMounted(async () => {
   border-radius: 7px;
   background: var(--ap-primary-soft);
   color: var(--ap-text-soft);
-  font-size: 11px;
+  font-size: 12px;
 }
 .rule-route small {
   margin-top: 5px;
@@ -1019,7 +1108,7 @@ onMounted(async () => {
   border: 1px solid var(--ap-border);
   border-radius: 8px;
   color: var(--ap-text-soft);
-  font-size: 11px;
+  font-size: 12px;
 }
 .rule-traffic small {
   margin-left: auto;
@@ -1177,7 +1266,7 @@ onMounted(async () => {
   min-width: 20px;
   height: 20px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .site-toolbar {
   padding: 10px 16px;
@@ -1232,9 +1321,9 @@ onMounted(async () => {
 .rule-table-heading,
 .rule-row {
   grid-template-columns:
-    20px minmax(95px, 0.7fr) minmax(115px, 0.8fr) minmax(190px, 1.5fr) minmax(175px, 1fr)
-    100px 175px;
-  min-width: 940px;
+    20px minmax(110px, 0.8fr) minmax(115px, 0.7fr) minmax(190px, 1.4fr) minmax(150px, 0.8fr)
+    150px 185px;
+  min-width: 985px;
   gap: 8px;
 }
 .rule-table-heading {
@@ -1267,7 +1356,7 @@ onMounted(async () => {
   padding: 0;
   border: 0;
   border-radius: 0;
-  font-size: 11px;
+  font-size: 12px;
 }
 .rule-traffic {
   grid-template-columns: 1fr;
@@ -1282,7 +1371,14 @@ onMounted(async () => {
 }
 .rule-health {
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 5px 8px;
+}
+.rule-name .cgi-service {
+  color: var(--ap-danger);
+  font-weight: 600;
+}
+.cgi-notice :deep(.el-alert__description) {
+  margin-top: 8px;
 }
 @media (max-width: 1100px) and (min-width: 701px) {
   .site-toolbar,
@@ -1293,7 +1389,7 @@ onMounted(async () => {
     min-width: 0;
   }
   .rule-table-heading {
-    min-width: 940px;
+    min-width: 985px;
   }
 }
 @media (max-width: 700px) {
@@ -1342,8 +1438,14 @@ onMounted(async () => {
     margin-bottom: 7px;
     border-radius: 6px !important;
   }
-  .rule-actions .el-button {
+  .rule-actions .el-button,
+  .site-more {
+    min-width: 44px;
     min-height: 44px;
+  }
+  .rule-actions .el-button {
+    margin-left: 0;
+    padding-inline: 4px;
   }
   .rule-traffic {
     grid-template-columns: 1fr 1fr;

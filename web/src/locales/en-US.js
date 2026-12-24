@@ -114,6 +114,10 @@ export default {
     title: 'andey-proxy Admin'
   },
   common: {
+    unsavedTitle: 'Unsaved changes',
+    unsavedMessage: 'Your changes have not been saved and will be lost if you close this.',
+    discardChanges: 'Discard changes',
+    keepEditing: 'Keep editing',
     confirm: 'Confirm',
     cancel: 'Cancel',
     save: 'Save',
@@ -203,6 +207,7 @@ export default {
     headerSub: 'Manage your network entry securely and reliably',
     healthOk: 'Healthy',
     healthIssue: 'Needs attention',
+    healthIssueCount: '{n} item(s) need attention. Open to see why',
     healthUnknown: 'Status unknown',
     accountSecurity: 'Account Security',
     logout: 'Log Out',
@@ -640,7 +645,6 @@ export default {
     allRules: 'All Rules',
     enabledRules: 'Enabled',
     activeConnections: 'Active Requests',
-    errors: 'Errors',
     dragTip: 'Drag the handle to change matching order',
     protectionCount: '{n} protection(s)',
     noProtection: 'No extra protection',

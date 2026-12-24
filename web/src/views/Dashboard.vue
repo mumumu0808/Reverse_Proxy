@@ -185,8 +185,8 @@
     </section>
     <section v-if="data.issues.length" class="issues">
       <button v-for="item in data.issues" :key="item.module + item.id + item.message" @click="router.push(item.path)">
-        <el-tag type="warning">{{ item.module }}</el-tag
-        ><span class="truncate">{{ item.message || t('dashboard.moduleNotRunning') }}</span
+        <el-tag type="warning">{{ serverText(item.module) }}</el-tag
+        ><span class="truncate">{{ serverText(item.message) || t('dashboard.moduleNotRunning') }}</span
         ><el-icon><ArrowRight /></el-icon>
       </button>
     </section>
@@ -310,7 +310,7 @@
       <div v-if="data.recentErrors.length" class="recent-errors">
         <div v-for="e in data.recentErrors.slice(0, 5)" :key="e.time + e.message">
           <el-tag type="danger" size="small">{{ e.source }}</el-tag
-          ><span class="truncate" :title="e.message">{{ e.message }}</span
+          ><span class="truncate" :title="serverText(e.message)">{{ serverText(e.message) }}</span
           ><time>{{ formatTime(e.time) }}</time>
         </div>
       </div>
@@ -325,6 +325,7 @@ import { useRouter } from 'vue-router'
 import { ArrowRight, Compass, Connection, Lock, Monitor, Odometer, Refresh } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
+import { serverText } from '../locales/server-text'
 import NavIcon from '../components/NavIcon.vue'
 import { formatTime, formatBytes as fmtBytes } from '../utils/format'
 import { seriesToChartData, topSitesByRequests } from '../utils/series'

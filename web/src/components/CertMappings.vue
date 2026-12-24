@@ -1,6 +1,8 @@
 <template>
   <el-dialog
     v-model="visible"
+    :close-on-click-modal="false"
+    :before-close="guard.beforeClose"
     class="workspace-dialog"
     :title="`${zh ? '证书映射' : 'Certificate mappings'} · ${cert?.name || ''}`"
     width="min(850px,94vw)"
@@ -45,7 +47,7 @@
     <div v-for="(path, i) in cert?.mappingPaths || []" :key="path" class="mapping-status">
       <code>{{ path }}</code
       ><el-tag :type="results[i]?.error ? 'danger' : results[i] ? 'success' : 'info'">{{
-        results[i]?.error ||
+        serverText(results[i]?.error) ||
         (results[i] ? (zh ? '已映射' : 'Exported') : zh ? '尚无本次运行记录' : 'No operation recorded')
       }}</el-tag>
     </div>
@@ -65,6 +67,8 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import request from '../api'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { serverText } from '../locales/server-text'
 const emit = defineEmits(['saved']),
   { locale } = useI18n(),
   zh = computed(() => locale.value.startsWith('zh'))
@@ -76,6 +80,10 @@ const visible = ref(false),
   running = ref(false),
   conflict = ref(false)
 const dirty = computed(() => JSON.stringify(mappings.value) !== JSON.stringify(cert.value?.mappings || []))
+const guard = useUnsavedGuard(
+  () => visible.value,
+  () => mappings.value
+)
 function open(row) {
   cert.value = JSON.parse(JSON.stringify(row))
   mappings.value = JSON.parse(JSON.stringify(row.mappings || []))
@@ -92,6 +100,7 @@ async function save() {
     })
     cert.value = res.data
     results.value = res.data?.mappingResults || []
+    guard.markClean()
     ElMessage.success(zh.value ? '已保存' : 'Saved')
     emit('saved')
   } catch (e) {

@@ -47,7 +47,12 @@
           clearable
           :placeholder="$t('logs.sourcePlaceholder')"
         />
+        <template v-if="isMobile">
+          <el-date-picker v-model="rangeStart" type="datetime" :placeholder="$t('logs.startTime')" />
+          <el-date-picker v-model="rangeEnd" type="datetime" :placeholder="$t('logs.endTime')" />
+        </template>
         <el-date-picker
+          v-else
           v-model="filters.range"
           type="datetimerange"
           :range-separator="$t('logs.rangeSeparator')"
@@ -84,7 +89,7 @@
         ><el-button :disabled="nextCursor < 0" @click="loadMore">{{ $t('logs.loadMore') }}</el-button>
       </div>
     </el-card>
-    <el-dialog v-model="clearOpen" :title="$t('logs.clearTitle')" width="420px"
+    <el-dialog v-model="clearOpen" :close-on-click-modal="false" :title="$t('logs.clearTitle')" width="420px"
       ><el-alert type="warning" :title="$t('logs.clearAlert')" :closable="false" /><el-form
         label-position="top"
         class="clear-form"
@@ -105,7 +110,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Download, Search, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
@@ -113,6 +118,7 @@ import { useRoute } from 'vue-router'
 import request from '../api'
 import WorkspaceHeader from '../components/WorkspaceHeader.vue'
 import { formatTime } from '../utils/format'
+import { useMobile } from '../composables/useMobile'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -269,6 +275,19 @@ function resumeAuto() {
 function levelType(v) {
   return { error: 'danger', warn: 'warning', info: 'success', debug: 'info' }[v] || 'info'
 }
+// 手机上放不下双日历面板，改用两个独立的时间选择器，共用同一个筛选范围。
+const isMobile = useMobile()
+const rangePart = (index) =>
+  computed({
+    get: () => filters.range?.[index] || null,
+    set: (value) => {
+      const range = [filters.range?.[0] || null, filters.range?.[1] || null]
+      range[index] = value || null
+      filters.range = range.some(Boolean) ? range : null
+    }
+  })
+const rangeStart = rangePart(0),
+  rangeEnd = rangePart(1)
 watch(paused, (v) => {
   if (v) {
     stopStream()
@@ -317,9 +336,18 @@ onUnmounted(() => {
 .clear-form {
   margin-top: 16px;
 }
+/* 日期控件自带固定宽度，需允许它随网格收缩，否则会撑出卡片。 */
+.filters > * {
+  min-width: 0;
+}
+.filters :deep(.el-date-editor) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
 @media (max-width: 1100px) {
   .filters {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 @media (max-width: 850px) {
@@ -329,7 +357,7 @@ onUnmounted(() => {
 }
 @media (max-width: 520px) {
   .filters {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .actions {
     width: 100%;

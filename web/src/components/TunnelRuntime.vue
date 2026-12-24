@@ -30,7 +30,7 @@
       </div>
     </div>
     <p class="muted">{{ $t('tunnel.install') }}</p>
-    <el-alert v-if="runtime.message" :title="runtime.message" type="warning" :closable="false" />
+    <el-alert v-if="runtime.message" :title="serverText(runtime.message)" type="warning" :closable="false" />
     <el-alert v-if="error" :title="error" type="warning" :closable="false" />
     <el-alert
       v-if="runtime.goos && !runtime.downloadSupported"
@@ -56,9 +56,15 @@
         :status="operation.status === 'failed' ? 'exception' : operation.status === 'succeeded' ? 'success' : undefined"
       />
       <small>{{ formatBytes(operation.downloadedBytes || 0) }} / {{ formatBytes(operation.totalBytes || 0) }}</small>
-      <el-alert v-if="operation.error" :title="operation.error" type="error" :closable="false" />
+      <el-alert v-if="operation.error" :title="serverText(operation.error)" type="error" :closable="false" />
     </div>
-    <el-dialog v-model="open" :title="$t('tunnel.installRuntime')" width="min(560px, 95vw)" @closed="resetConfirmation">
+    <el-dialog
+      v-model="open"
+      :close-on-click-modal="false"
+      :title="$t('tunnel.installRuntime')"
+      width="min(560px, 95vw)"
+      @closed="resetConfirmation"
+    >
       <p>{{ $t('tunnel.installConfirm', { version: release?.version }) }}</p>
       <el-alert :title="$t('tunnel.systemPreserved')" type="info" :closable="false" />
       <p>{{ $t('tunnel.affectedInstances') }}</p>
@@ -92,6 +98,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
+import { serverText } from '../locales/server-text'
 import { formatBytes, formatTime } from '../utils/format'
 const props = defineProps({
   runtime: { type: Object, required: true },

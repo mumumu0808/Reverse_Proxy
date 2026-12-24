@@ -13,7 +13,13 @@
         ><el-button v-if="!editing" type="primary" @click="edit">{{ t('common.edit') }}</el-button>
       </div>
     </header>
-    <el-alert v-if="error || status.error" type="error" :title="error || status.error" :closable="false" show-icon />
+    <el-alert
+      v-if="error || status.error"
+      type="error"
+      :title="serverText(error || status.error)"
+      :closable="false"
+      show-icon
+    />
     <div class="trap-summary">
       <span
         >{{ words.listening }} <b>{{ status.listening?.length || 0 }}</b></span
@@ -85,6 +91,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
+import { serverText } from '../locales/server-text'
 import HelpHint from './HelpHint.vue'
 import { useIntervalFn } from '../composables/useIntervalFn'
 const { t, locale } = useI18n()

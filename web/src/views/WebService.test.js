@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../locales'
 import WebService from './WebService.vue'
@@ -167,6 +167,61 @@ describe('WebService master detail layout', () => {
     old.resolve({ data: { points: [[100, 11, 110, 1100]] } })
     await flushPromises()
     expect(wrapper.findComponent({ name: 'SiteTrafficChart' }).props('data').requests).toEqual([22])
+    wrapper.unmount()
+  })
+})
+
+describe('WebService status and CGI identity', () => {
+  it('separates client errors from server errors', async () => {
+    setupRequests()
+    const base = requestMock.get.getMockImplementation()
+    requestMock.get.mockImplementation((path) =>
+      path === '/api/sites/stats'
+        ? Promise.resolve({ data: { s1: { status4xx: 40, status5xx: 2, rules: {} } } })
+        : base(path)
+    )
+    const wrapper = mount(WebService, { global: { plugins: [ElementPlus, i18n] } })
+    await flushPromises()
+    const danger = wrapper.findAll('.site-summary .danger')
+    expect(danger).toHaveLength(1)
+    expect(danger[0].text()).toContain('5xx 2')
+    expect(wrapper.find('.site-summary').text()).toContain('4xx 40')
+    wrapper.unmount()
+  })
+
+  it('marks CGI rules that use the service identity and switches them after confirmation', async () => {
+    const cgi = (id, cgiRunAs) => ({
+      id,
+      name: id,
+      type: 'cgi',
+      enabled: true,
+      rootDir: '/srv',
+      cgiEntry: 'x',
+      cgiRunAs
+    })
+    setupRequests([
+      { ...sites[0], revision: 7, rules: [cgi('old', undefined), cgi('safe', 'nobody')] },
+      { ...sites[1], revision: 3 }
+    ])
+    requestMock.post.mockResolvedValue({ data: {} })
+    const wrapper = mount(WebService, { global: { plugins: [ElementPlus, i18n] } })
+    await flushPromises()
+    expect(wrapper.findAll('.cgi-service')).toHaveLength(1)
+
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    await wrapper.find('.cgi-notice button').trigger('click')
+    await flushPromises()
+    expect(confirm.mock.calls[0][0]).toContain('主站 / old')
+    expect(requestMock.post).not.toHaveBeenCalled()
+
+    confirm.mockResolvedValueOnce('confirm')
+    await wrapper.find('.cgi-notice button').trigger('click')
+    await flushPromises()
+    expect(requestMock.post).toHaveBeenCalledTimes(1)
+    expect(requestMock.post).toHaveBeenCalledWith('/api/sites/s1/rules/cgi-unprivileged', null, {
+      headers: { 'If-Match': '7' }
+    })
+    confirm.mockRestore()
     wrapper.unmount()
   })
 })
