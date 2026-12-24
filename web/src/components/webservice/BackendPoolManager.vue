@@ -33,6 +33,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="editing"
+      :close-on-click-modal="false"
+      :before-close="guard.beforeClose"
       append-to-body
       :title="draft.id ? (zh ? '编辑后端池' : 'Edit pool') : zh ? '新增后端池' : 'Add pool'"
       width="min(850px, 94vw)"
@@ -113,7 +115,7 @@
         </template>
       </el-form>
       <template #footer
-        ><el-button @click="editing = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="guard.beforeClose(() => (editing = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="conflict" @click="save">{{
           zh ? '保存' : 'Save'
         }}</el-button></template
@@ -126,6 +128,7 @@ import { computed, ref, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import request from '../../api'
+import { useUnsavedGuard } from '../../composables/useUnsavedGuard'
 const emit = defineEmits(['saved'])
 const { locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
@@ -146,6 +149,10 @@ const defaults = () => ({
   healthCheck: { enabled: false, type: 'tcp', path: '/', intervalSeconds: 10, timeoutSeconds: 3, rise: 1, fall: 2 }
 })
 const draft = reactive(defaults())
+const guard = useUnsavedGuard(
+  () => editing.value,
+  () => draft
+)
 async function load() {
   loading.value = true
   error.value = ''

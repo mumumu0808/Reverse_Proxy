@@ -79,7 +79,7 @@
             effect="plain"
             >{{ !row.enabled ? w('disabled') : row.obtaining ? t('certs.obtaining') : statusText(row.status) }}</el-tag
           ><small>{{ (row.usingSites || []).map((site) => site.name || site.id).join(', ') || w('unbound') }}</small
-          ><small v-if="row.lastError" class="error-text">{{ row.lastError }}</small>
+          ><small v-if="row.lastError" class="error-text">{{ serverText(row.lastError) }}</small>
         </div>
         <div class="workspace-row-actions action-cell" role="cell">
           <el-button
@@ -124,6 +124,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="dialog.visible"
+      :close-on-click-modal="false"
+      :before-close="beforeClose"
       :title="dialog.isEdit ? $t('certs.editTitle') : $t('certs.addTitle')"
       width="min(560px, 94vw)"
       destroy-on-close
@@ -267,7 +269,7 @@
         </template>
       </el-form>
       <template #footer>
-        <el-button @click="dialog.visible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button @click="beforeClose(() => (dialog.visible = false))">{{ $t('common.cancel') }}</el-button>
         <el-button type="primary" :loading="dialog.saving" @click="save">{{ $t('common.save') }}</el-button>
       </template>
     </el-dialog>
@@ -282,6 +284,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
+import { serverText } from '../locales/server-text'
 import HelpHint from '../components/HelpHint.vue'
 import { formatTime } from '../utils/format'
 import { splitList } from '../utils/list'
@@ -346,7 +349,8 @@ const {
   formRef,
   dialog,
   open: openBaseDialog,
-  submit: save
+  submit: save,
+  beforeClose
 } = useCrudDialog({
   emptyForm: () => ({
     id: '',
@@ -587,7 +591,7 @@ onUnmounted(() => {
 }
 .cert-row {
   display: grid;
-  grid-template-columns: minmax(200px, 1.8fr) minmax(140px, 1fr) minmax(150px, 1fr) minmax(120px, 1fr) auto;
+  grid-template-columns: minmax(200px, 1.8fr) minmax(140px, 1fr) minmax(150px, 1fr) minmax(120px, 1fr) 210px;
   align-items: center;
   gap: 18px;
   padding: 14px 16px;
@@ -603,6 +607,9 @@ onUnmounted(() => {
   color: var(--ap-muted);
   padding-top: 10px;
   padding-bottom: 10px;
+}
+.cert-columns span:last-child {
+  text-align: right;
 }
 .cert-row b {
   font-weight: 600;
@@ -651,7 +658,7 @@ onUnmounted(() => {
 }
 @media (max-width: 1100px) {
   .cert-row {
-    grid-template-columns: minmax(180px, 1.5fr) minmax(130px, 1fr) minmax(140px, 1fr) auto;
+    grid-template-columns: minmax(180px, 1.5fr) minmax(130px, 1fr) minmax(140px, 1fr) 210px;
     gap: 12px;
   }
   .cert-status {

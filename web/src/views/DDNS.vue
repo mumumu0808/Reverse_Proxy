@@ -104,7 +104,7 @@
                 >
               </div>
               <div class="muted record-message">
-                {{ !record.enabled ? text.disabled : recordStatus(task, record)?.message || text.pending }}
+                {{ !record.enabled ? text.disabled : serverText(recordStatus(task, record)?.message) || text.pending }}
               </div>
             </div>
             <span class="record-ttl">TTL {{ record.ttl || text.defaultTTL }}</span>
@@ -180,6 +180,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="taskDialog.visible"
+      :close-on-click-modal="false"
+      :before-close="beforeTaskClose"
       :title="taskDialog.isEdit ? $t('ddns.editTask') : $t('ddns.addTaskTitle')"
       width="760px"
       destroy-on-close
@@ -265,7 +267,7 @@
         </el-tabs>
       </el-form>
       <template #footer
-        ><el-button @click="taskDialog.visible = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="beforeTaskClose(() => (taskDialog.visible = false))">{{ $t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="taskDialog.saving" :disabled="taskConflict" @click="saveTask">{{
           $t('common.save')
         }}</el-button></template
@@ -274,6 +276,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="recordDialog.visible"
+      :close-on-click-modal="false"
+      :before-close="recordGuard.beforeClose"
       :title="recordDialog.isEdit ? text.editRecord : text.addRecord"
       width="560px"
       destroy-on-close
@@ -308,7 +312,9 @@
         /></el-form-item>
         <el-form-item :label="text.enabled"><el-switch v-model="recordDialog.form.enabled" /></el-form-item> </el-form
       ><template #footer
-        ><el-button @click="recordDialog.visible = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="recordGuard.beforeClose(() => (recordDialog.visible = false))">{{
+          $t('common.cancel')
+        }}</el-button
         ><el-button
           type="primary"
           :loading="recordDialog.saving"
@@ -356,7 +362,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
+import { serverText } from '../locales/server-text'
 import { useCrudDialog } from '../composables/useCrudDialog'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useIntervalFn } from '../composables/useIntervalFn'
 import { formatTime } from '../utils/format'
 import ProviderDialog from '../components/ddns/ProviderDialog.vue'
@@ -606,7 +614,8 @@ const {
   formRef: taskFormRef,
   dialog: taskDialog,
   open: openTask,
-  submit: saveTask
+  submit: saveTask,
+  beforeClose: beforeTaskClose
 } = useCrudDialog({
   emptyForm: () => ({
     id: '',
@@ -699,7 +708,7 @@ async function runTask(row) {
   try {
     const res = await request.post(`/api/ddns/tasks/${row.id}/run`, {}, { timeout: 120000 })
     if (res.data?.success) ElMessage.success(t('ddns.runSuccess', { ip: res.data.ip || '-' }))
-    else ElMessage.warning(res.data?.message || t('ddns.runDone'))
+    else ElMessage.warning(serverText(res.data?.message) || t('ddns.runDone'))
   } catch {
     /* API interceptor */
   } finally {
@@ -739,12 +748,17 @@ const recordDialog = reactive({
   conflict: false,
   form: emptyRecord()
 })
+const recordGuard = useUnsavedGuard(
+  () => recordDialog.visible,
+  () => recordDialog.form
+)
 function openRecordDialog(task, record) {
   recordDialog.conflict = false
   recordDialog.task = { id: task.id, revision: task.revision }
   recordDialog.isEdit = !!record
   recordDialog.form = record ? { ...record } : emptyRecord()
   recordDialog.visible = true
+  recordGuard.track()
 }
 async function saveRecord() {
   if (recordDialog.conflict) return

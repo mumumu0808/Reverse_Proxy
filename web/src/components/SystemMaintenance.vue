@@ -59,7 +59,7 @@
         ><el-tag v-if="updateStatus.state && updateStatus.state !== 'idle'">{{ statusText }}</el-tag>
       </div>
       <p v-if="updateStatus.error || updateStatus.note" class="muted update-note">
-        {{ updateStatus.error || updateStatus.note }}
+        {{ serverText(updateStatus.error || updateStatus.note) }}
       </p>
     </el-card>
 
@@ -79,6 +79,7 @@
 
     <el-dialog
       v-model="exportOpen"
+      :close-on-click-modal="false"
       :title="$t('dashboard.backup.exportTitle')"
       width="440px"
       @closed="clearExportSecrets"
@@ -104,6 +105,7 @@
 
     <el-dialog
       v-model="importOpen"
+      :close-on-click-modal="false"
       @closed="clearImportSecrets"
       :title="$t('dashboard.backup.importTitle')"
       width="440px"
@@ -146,6 +148,7 @@
 
     <el-dialog
       v-model="installOpen"
+      :close-on-click-modal="false"
       @closed="installPassword = ''"
       :title="$t('dashboard.update.installTitle')"
       width="440px"
@@ -176,6 +179,7 @@ import { ElMessage, ElNotification } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import request, { deferUnauthorizedRedirects } from '../api'
+import { serverText } from '../locales/server-text'
 import { useIntervalFn } from '../composables/useIntervalFn'
 import { setRestoreWarnings } from '../utils/restore-notice'
 const { t } = useI18n()
@@ -277,7 +281,7 @@ async function pollStatus() {
       } else if (prev !== updateStatus.state && updateStatus.state === 'failed') {
         ElNotification.error({
           title: t('dashboard.update.failedTitle'),
-          message: updateStatus.error || updateStatus.note || t('dashboard.update.installFailedLog')
+          message: serverText(updateStatus.error || updateStatus.note) || t('dashboard.update.installFailedLog')
         })
       }
     }

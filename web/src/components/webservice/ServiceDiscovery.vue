@@ -1,6 +1,7 @@
 <template>
   <el-dialog
     v-model="visible"
+    :close-on-click-modal="false"
     class="workspace-dialog"
     :title="labels.title"
     width="min(850px, 94vw)"

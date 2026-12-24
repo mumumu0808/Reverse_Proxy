@@ -88,6 +88,8 @@
     </div>
     <el-dialog
       v-model="groupOpen"
+      :close-on-click-modal="false"
+      :before-close="groupGuard.beforeClose"
       class="workspace-dialog"
       :title="zh ? '安全组设置' : 'Group settings'"
       width="min(660px,94vw)"
@@ -127,7 +129,7 @@
         </p></el-form
       >
       <template #footer
-        ><el-button @click="groupOpen = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="groupGuard.beforeClose(() => (groupOpen = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="conflict" @click="saveGroup">{{
           zh ? '保存' : 'Save'
         }}</el-button></template
@@ -135,6 +137,8 @@
     </el-dialog>
     <el-dialog
       v-model="userOpen"
+      :close-on-click-modal="false"
+      :before-close="userGuard.beforeClose"
       class="workspace-dialog"
       :title="zh ? '本地用户设置' : 'Local user settings'"
       width="min(560px,94vw)"
@@ -171,7 +175,7 @@
         ><el-form-item :label="zh ? '启用' : 'Enabled'"><el-switch v-model="user.enabled" /></el-form-item
       ></el-form>
       <template #footer
-        ><el-button @click="userOpen = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="userGuard.beforeClose(() => (userOpen = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="conflict" @click="saveUser">{{
           zh ? '保存' : 'Save'
         }}</el-button></template
@@ -179,6 +183,8 @@
     </el-dialog>
     <el-dialog
       v-model="grantOpen"
+      :close-on-click-modal="false"
+      :before-close="grantGuard.beforeClose"
       class="workspace-dialog"
       :title="zh ? 'IP 授权' : 'IP grant'"
       width="min(620px,94vw)"
@@ -212,7 +218,7 @@
             :max="groups.find((g) => g.id === grant.groupId)?.sessionMinutes || 720" /></el-form-item
       ></el-form>
       <template #footer
-        ><el-button @click="grantOpen = false">{{ zh ? '取消' : 'Cancel' }}</el-button
+        ><el-button @click="grantGuard.beforeClose(() => (grantOpen = false))">{{ zh ? '取消' : 'Cancel' }}</el-button
         ><el-button type="primary" :loading="saving" @click="saveGrant">{{
           zh ? '授权' : 'Grant'
         }}</el-button></template
@@ -226,6 +232,7 @@ import { useI18n } from 'vue-i18n'
 import request from '../api'
 import { formatTime } from '../utils/format'
 import { useIntervalFn } from '../composables/useIntervalFn'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 const { locale } = useI18n(),
   zh = computed(() => locale.value.startsWith('zh'))
 const groups = ref([]),
@@ -253,6 +260,18 @@ const userDefault = () => ({ id: '', revision: 0, name: '', username: '', enable
 const group = reactive(groupDefault()),
   user = reactive(userDefault()),
   grant = reactive({ groupId: '', userId: '', binding: '', ip: '', host: '', minutes: 60 })
+const groupGuard = useUnsavedGuard(
+  () => groupOpen.value,
+  () => group
+)
+const userGuard = useUnsavedGuard(
+  () => userOpen.value,
+  () => user
+)
+const grantGuard = useUnsavedGuard(
+  () => grantOpen.value,
+  () => grant
+)
 const selectedBinding = computed(() => bindings.value.find((b) => b.key === grant.binding))
 function userName(id) {
   const u = users.value.find((u) => u.id === id)

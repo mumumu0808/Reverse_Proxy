@@ -94,7 +94,7 @@
         <article v-for="b in visibleBans" :key="b.ip" class="workspace-row">
           <div>
             <b>{{ b.ip }}</b>
-            <p>{{ b.reason }}</p>
+            <p>{{ serverText(b.reason) }}</p>
             <small>{{ w('expires') }} {{ formatTime(b.expiresAt) }}</small>
           </div>
           <el-popconfirm :title="w('releaseConfirm')" @confirm="releaseBan(b)"
@@ -120,7 +120,7 @@
                     : 'Banned'
                   : labels.denied
             }}</el-tag>
-            <p>{{ e.reason }}</p>
+            <p>{{ serverText(e.reason) }}</p>
             <small
               >{{ formatTime(e.time) }} · {{ e.source.toUpperCase() }} ·
               {{ entityNames[e.entityId] || e.entityId }}</small
@@ -133,9 +133,10 @@
     <el-dialog
       class="workspace-dialog"
       v-model="policyOpen"
+      :close-on-click-modal="false"
+      :before-close="policyGuard.beforeClose"
       :title="w(policy.id ? 'editPolicy' : 'newPolicy')"
       width="min(640px, 94vw)"
-      :close-on-click-modal="false"
     >
       <el-form ref="form" :model="policy" label-position="top">
         <el-form-item :label="t('common.name')" prop="name" :rules="[{ required: true, message: w('nameRequired') }]"
@@ -217,11 +218,16 @@
           ></el-tabs
         > </el-form
       ><template #footer
-        ><el-button @click="policyOpen = false">{{ t('common.cancel') }}</el-button
+        ><el-button @click="policyGuard.beforeClose(() => (policyOpen = false))">{{ t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" @click="savePolicy">{{ t('common.save') }}</el-button></template
       >
     </el-dialog>
-    <el-dialog v-model="banOpen" :title="w('newBan')" width="min(480px,94vw)" :close-on-click-modal="false"
+    <el-dialog
+      v-model="banOpen"
+      :close-on-click-modal="false"
+      :before-close="banGuard.beforeClose"
+      :title="w('newBan')"
+      width="min(480px,94vw)"
       ><el-form label-position="top"
         ><el-form-item label="IP"><el-input v-model="ban.ip" placeholder="203.0.113.10 / 2001:db8::1" /></el-form-item
         ><el-form-item :label="w('reason')"><el-input v-model="ban.reason" maxlength="256" /></el-form-item
@@ -231,7 +237,7 @@
               :value="86400"
               :label="w('oneDay')" /></el-select></el-form-item></el-form
       ><template #footer
-        ><el-button @click="banOpen = false">{{ t('common.cancel') }}</el-button
+        ><el-button @click="banGuard.beforeClose(() => (banOpen = false))">{{ t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" @click="saveBan">{{ t('common.save') }}</el-button></template
       ></el-dialog
     >
@@ -244,6 +250,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import request from '../api'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { serverText } from '../locales/server-text'
 import HelpHint from '../components/HelpHint.vue'
 import { helpText } from '../components/webservice/help'
 import { formatTime } from '../utils/format'
@@ -320,6 +328,14 @@ const defaults = () => ({
   }),
   policy = reactive(defaults()),
   ban = reactive({ ip: '', reason: '', seconds: 3600 })
+const policyGuard = useUnsavedGuard(
+  () => policyOpen.value,
+  () => [policy, ipText.value, uaText.value]
+)
+const banGuard = useUnsavedGuard(
+  () => banOpen.value,
+  () => ban
+)
 const matches = (x) => JSON.stringify(x).toLowerCase().includes(search.value.toLowerCase())
 const visiblePolicies = computed(() => policies.value.filter(matches)),
   visibleBans = computed(() => bans.value.filter(matches)),
@@ -543,7 +559,7 @@ onMounted(() => {
 .protection-list-head {
   padding: 7px 14px;
   border-block: 1px solid var(--ap-border);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ap-muted);
 }
 .policy-controls {
@@ -568,7 +584,7 @@ onMounted(() => {
   font-size: 12px;
 }
 .policy-scope small {
-  font-size: 11px;
+  font-size: 12px;
   display: block;
   margin-top: 4px;
 }

@@ -3,6 +3,7 @@ import zhCN from './zh-CN'
 import enUS from './en-US'
 import zhTunnel from './tunnel.zh-CN'
 import enTunnel from './tunnel.en-US'
+import { useServerLanguage } from './server-text'
 
 export const LANG_STORAGE_KEY = 'ap-lang'
 
@@ -25,9 +26,12 @@ function applyDocument() {
 }
 
 applyDocument()
+// 英文界面首次出错前需要对照表就绪；接口拦截器会等待它。
+export let serverLanguageReady = useServerLanguage(i18n.global.locale.value)
 
 export function setLocale(lang) {
   i18n.global.locale.value = lang
+  serverLanguageReady = useServerLanguage(lang)
   localStorage.setItem(LANG_STORAGE_KEY, lang)
   applyDocument()
 }

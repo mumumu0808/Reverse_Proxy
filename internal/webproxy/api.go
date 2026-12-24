@@ -46,6 +46,7 @@ func RegisterRoutes(r chi.Router, cfg *config.Config, svc *Service) {
 	r.Post("/api/sites/{id}/toggle", h.toggle)
 	r.Post("/api/sites/{id}/rules", h.createRule)
 	r.Put("/api/sites/{id}/rules/order", h.reorderRules)
+	r.Post("/api/sites/{id}/rules/cgi-unprivileged", h.unprivilegeCGI)
 	r.Put("/api/sites/{id}/rules/{ruleId}", h.updateRule)
 	r.Delete("/api/sites/{id}/rules/{ruleId}", h.deleteRule)
 	r.Post("/api/sites/{id}/rules/{ruleId}/toggle", h.toggleRule)
@@ -579,6 +580,25 @@ func (h *apiHandler) reorderRules(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[security] 调整 Web 子规则顺序，站点 ID: %s", site.ID)
 	api.OK(w, map[string][]string{"ruleIds": body.RuleIDs})
+}
+
+// unprivilegeCGI 将站点内仍以服务身份执行的 CGI 规则一次改为低权限账号。
+func (h *apiHandler) unprivilegeCGI(w http.ResponseWriter, r *http.Request) {
+	changed := []string{}
+	site, ok := h.mutateRules(w, r, chi.URLParam(r, "id"), func(site *config.Site) error {
+		for i := range site.Rules {
+			if site.Rules[i].Type == "cgi" && site.Rules[i].CGIRunAs == "" {
+				site.Rules[i].CGIRunAs = "nobody"
+				changed = append(changed, site.Rules[i].ID)
+			}
+		}
+		return nil
+	})
+	if !ok {
+		return
+	}
+	log.Printf("[security] CGI 规则改为低权限执行，站点 ID: %s，数量: %d", site.ID, len(changed))
+	api.OK(w, map[string][]string{"ruleIds": changed})
 }
 
 // mutateRules 对一个站点的子规则执行原子变更，并在热加载失败时恢复原配置。

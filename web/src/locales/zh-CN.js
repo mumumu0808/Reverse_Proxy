@@ -111,6 +111,10 @@ export default {
     title: 'andey-proxy 管理后台'
   },
   common: {
+    unsavedTitle: '未保存的修改',
+    unsavedMessage: '当前修改尚未保存，关闭后会丢失。',
+    discardChanges: '放弃修改',
+    keepEditing: '继续编辑',
     confirm: '确认',
     cancel: '取消',
     save: '保存',
@@ -200,6 +204,7 @@ export default {
     headerSub: '安全、稳定地管理网络入口',
     healthOk: '运行正常',
     healthIssue: '需要处理',
+    healthIssueCount: '{n} 项需要处理，点开查看原因',
     healthUnknown: '状态未知',
     accountSecurity: '账户安全',
     logout: '退出登录',
@@ -626,7 +631,6 @@ export default {
     allRules: '所有规则',
     enabledRules: '已启用',
     activeConnections: '活动请求',
-    errors: '错误',
     dragTip: '拖动左侧手柄调整匹配顺序',
     protectionCount: '{n} 项防护',
     noProtection: '无额外防护',

@@ -2,6 +2,8 @@
   <!-- 凭据对话框 -->
   <el-dialog
     v-model="dialog.visible"
+    :close-on-click-modal="false"
+    :before-close="beforeClose"
     :title="dialog.isEdit ? $t('ddns.editProvider') : $t('ddns.addProviderTitle')"
     width="480px"
     destroy-on-close
@@ -42,7 +44,7 @@
     </el-form>
     <template #footer>
       <el-button :loading="testing" @click="testProvider">{{ $t('ddns.test') }}</el-button>
-      <el-button @click="dialog.visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button @click="beforeClose(() => (dialog.visible = false))">{{ $t('common.cancel') }}</el-button>
       <el-button type="primary" :loading="dialog.saving" @click="submit">{{ $t('common.save') }}</el-button>
     </template>
   </el-dialog>
@@ -83,7 +85,8 @@ const {
   formRef,
   dialog,
   open: openDialog,
-  submit
+  submit,
+  beforeClose
 } = useCrudDialog({
   emptyForm,
   fromRow: (row) => ({

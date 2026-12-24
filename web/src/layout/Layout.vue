@@ -18,13 +18,33 @@
           </div>
         </div>
         <div class="header-actions">
-          <el-tag :type="healthTagType" round>{{ healthText }}</el-tag>
+          <el-dropdown v-if="health === 'issue'" trigger="click" max-height="60vh" @command="router.push($event)">
+            <button class="health-button" :aria-label="$t('layout.healthIssueCount', { n: issues.length })">
+              <el-icon><WarningFilled /></el-icon><span class="health-label">{{ healthText }}</span
+              ><b>{{ issues.length }}</b>
+            </button>
+            <template #dropdown
+              ><el-dropdown-menu class="health-menu"
+                ><el-dropdown-item
+                  v-for="item in issues"
+                  :key="item.module + item.id + item.message"
+                  :command="item.path"
+                  ><span class="health-issue"
+                    ><b>{{ serverText(item.module) }}</b
+                    ><span>{{ serverText(item.message) || $t('dashboard.moduleNotRunning') }}</span></span
+                  ></el-dropdown-item
+                ></el-dropdown-menu
+              ></template
+            >
+          </el-dropdown>
+          <el-tag v-else :type="healthTagType" round>{{ healthText }}</el-tag>
           <el-button text circle :aria-label="$t('layout.refreshPage')" @click="refreshKey++"
             ><el-icon><Refresh /></el-icon
           ></el-button>
           <el-dropdown @command="setLocale">
             <button class="user-info" :aria-label="locale.startsWith('zh') ? '选择语言' : 'Select language'">
               <span class="user-name">{{ locale === 'zh-CN' ? '中文' : 'English' }}</span
+              ><span class="lang-short" aria-hidden="true">{{ locale === 'zh-CN' ? '中' : 'EN' }}</span
               ><el-icon><ArrowDown /></el-icon>
             </button>
             <template #dropdown
@@ -63,7 +83,7 @@
       v-model="securityOpen"
       :title="$t('layout.accountSecurity')"
       width="460px"
-      :close-on-click-modal="!auth.needChangePassword"
+      :close-on-click-modal="false"
       :close-on-press-escape="!auth.needChangePassword"
       :show-close="!auth.needChangePassword"
     >
@@ -251,12 +271,13 @@
 import { computed, defineComponent, h, onMounted, provide, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMenu, ElMenuItem, ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Menu, Refresh } from '@element-plus/icons-vue'
+import { ArrowDown, Menu, Refresh, WarningFilled } from '@element-plus/icons-vue'
 import NavIcon from '../components/NavIcon.vue'
 import { useI18n } from 'vue-i18n'
 import request from '../api'
 import { useAuthStore } from '../store/auth'
 import { setLocale } from '../locales'
+import { serverText } from '../locales/server-text'
 import { useIntervalFn } from '../composables/useIntervalFn'
 
 const route = useRoute(),
@@ -267,7 +288,8 @@ const collapsed = ref(false),
   drawer = ref(false),
   refreshKey = ref(0),
   securityOpen = ref(false),
-  health = ref('ok')
+  health = ref('ok'),
+  issues = ref([])
 const healthTagType = computed(() =>
   health.value === 'ok' ? 'success' : health.value === 'issue' ? 'warning' : 'info'
 )
@@ -510,7 +532,8 @@ const healthPoller = useIntervalFn(refreshHealth, 30000)
 async function refreshHealth() {
   try {
     const res = await request.get('/api/dashboard')
-    health.value = res.data?.issues?.length ? 'issue' : 'ok'
+    issues.value = res.data?.issues || []
+    health.value = issues.value.length ? 'issue' : 'ok'
   } catch {
     health.value = 'unknown'
   }
@@ -582,7 +605,7 @@ onMounted(() => {
 }
 .logo-copy small {
   color: var(--ap-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.06em;
 }
@@ -590,7 +613,7 @@ onMounted(() => {
   min-height: 34px;
   padding: 18px 24px 6px;
   color: var(--ap-on-dark-faint);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
 }
 .sidebar .el-menu,
@@ -762,6 +785,36 @@ onMounted(() => {
   padding: 0;
   background: var(--ap-sidebar-from);
 }
+.health-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--ap-warning-border);
+  border-radius: 16px;
+  background: var(--ap-warning-soft);
+  color: var(--ap-warning);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.health-button:focus-visible {
+  outline: 2px solid var(--ap-primary);
+  outline-offset: 3px;
+}
+.health-issue {
+  display: grid;
+  gap: 2px;
+  max-width: min(360px, 78vw);
+  padding: 4px 0;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lang-short {
+  display: none;
+}
 @media (max-width: 899px) {
   .desktop-sidebar {
     display: none;
@@ -774,10 +827,40 @@ onMounted(() => {
   }
 }
 @media (max-width: 599px) {
+  .header .header-left,
+  .header .header-left > div {
+    min-width: 0;
+  }
+  .header .header-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .header .header-actions {
+    flex-shrink: 0;
+    gap: 2px;
+  }
+  .header .header-actions .user-info {
+    justify-content: center;
+    gap: 2px;
+    padding-inline: 4px;
+  }
   .header-sub,
   .user-name,
+  .health-label,
   .header-actions > .el-tag {
     display: none;
+  }
+  .lang-short {
+    display: inline;
+    font-size: 14px;
+  }
+  .health-button {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 4px 10px;
+    border-radius: 22px;
   }
   .main {
     padding: 12px;

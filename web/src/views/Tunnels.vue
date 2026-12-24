@@ -20,7 +20,7 @@
         ><el-tag :type="operation.status === 'failed' ? 'danger' : 'info'">{{ statusText(operation.status) }}</el-tag>
       </div>
       <p>{{ $t(`tunnel.stages.${operation.stage}`) }}</p>
-      <el-alert v-if="operation.error" type="error" :title="operation.error" :closable="false" />
+      <el-alert v-if="operation.error" type="error" :title="serverText(operation.error)" :closable="false" />
       <el-button v-if="operation.status === 'failed' || operation.status === 'interrupted'" @click="retryOperation">{{
         $t('tunnel.retry')
       }}</el-button>
@@ -40,7 +40,7 @@
           ><template #default="{ row }"
             ><el-tag :type="row.status.ready ? 'success' : 'info'">{{ statusText(row.status.process) }}</el-tag
             ><small class="id">{{ $t(row.status.ready ? 'tunnel.ready' : 'tunnel.waiting') }}</small
-            ><small v-if="row.status.error" class="error">{{ row.status.error }}</small></template
+            ><small v-if="row.status.error" class="error">{{ serverText(row.status.error) }}</small></template
           ></el-table-column
         >
         <el-table-column :label="$t('tunnel.cloudSync')" min-width="120"
@@ -84,6 +84,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="instanceOpen"
+      :close-on-click-modal="false"
+      :before-close="instanceGuard.beforeClose"
       :title="$t(instanceForm.id ? 'tunnel.editInstance' : 'tunnel.addInstance')"
       width="min(560px, 95vw)"
       @closed="instanceForm.token = ''"
@@ -139,7 +141,9 @@
         ></el-form-item>
       </el-form>
       <template #footer
-        ><el-button @click="instanceOpen = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="instanceGuard.beforeClose(() => (instanceOpen = false))">{{
+          $t('common.cancel')
+        }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="busy" @click="saveInstance">{{
           $t('common.save')
         }}</el-button></template
@@ -167,6 +171,8 @@
     <el-dialog
       class="workspace-dialog"
       v-model="accountOpen"
+      :close-on-click-modal="false"
+      :before-close="accountGuard.beforeClose"
       :title="$t(accountForm.id ? 'tunnel.editAccount' : 'tunnel.addAccount')"
       width="min(560px, 95vw)"
       @closed="accountForm.token = ''"
@@ -184,7 +190,7 @@
             :placeholder="accountForm.tokenConfigured ? $t('common.keepEmpty') : ''" /></el-form-item
       ></el-form>
       <template #footer
-        ><el-button @click="accountOpen = false">{{ $t('common.cancel') }}</el-button
+        ><el-button @click="accountGuard.beforeClose(() => (accountOpen = false))">{{ $t('common.cancel') }}</el-button
         ><el-button type="primary" :loading="saving" :disabled="busy" @click="saveAccount">{{
           $t('common.save')
         }}</el-button></template
@@ -209,6 +215,8 @@ import { ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useTunnels } from '../composables/useTunnels'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { serverText } from '../locales/server-text'
 import TunnelDetails from '../components/TunnelDetails.vue'
 import TunnelRuntime from '../components/TunnelRuntime.vue'
 import TunnelActions from '../components/TunnelActions.vue'
@@ -241,6 +249,14 @@ const {
   runOperation,
   retryOperation
 } = useTunnels()
+const instanceGuard = useUnsavedGuard(
+  () => instanceOpen.value,
+  () => instanceForm.value
+)
+const accountGuard = useUnsavedGuard(
+  () => accountOpen.value,
+  () => accountForm.value
+)
 const runtimeBusy = ref(false)
 const busy = computed(() => runtimeBusy.value || operation.value?.status === 'running')
 function statusText(value) {

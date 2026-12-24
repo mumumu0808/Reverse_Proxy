@@ -3,6 +3,8 @@
   <el-dialog
     class="workspace-dialog"
     v-model="ruleDialog.visible"
+    :close-on-click-modal="false"
+    :before-close="guard.beforeClose"
     :title="ruleDialog.index >= 0 ? $t('webService.editSubRule') : $t('webService.addSubRule')"
     width="min(900px, 94vw)"
     append-to-body
@@ -500,7 +502,7 @@
       </el-tabs>
     </el-form>
     <template #footer>
-      <el-button @click="ruleDialog.visible = false">{{ $t('common.cancel') }}</el-button>
+      <el-button @click="guard.beforeClose(() => (ruleDialog.visible = false))">{{ $t('common.cancel') }}</el-button>
       <el-button
         type="primary"
         :loading="ruleDialog.saving"
@@ -520,6 +522,7 @@ import request from '../../api'
 import HelpHint from '../HelpHint.vue'
 import { helpText } from './help'
 import { splitList } from '../../utils/list'
+import { useUnsavedGuard } from '../../composables/useUnsavedGuard'
 import { ipListError } from '../../utils/validate'
 
 const props = defineProps({ site: { type: Object, default: null }, policies: { type: Array, default: () => [] } })
@@ -631,6 +634,20 @@ const ruleDialog = reactive({
   health: emptyHealth(),
   healthWasEnabled: false
 })
+const guard = useUnsavedGuard(
+  () => ruleDialog.visible,
+  () => [
+    ruleDialog.form,
+    ruleDialog.headersList,
+    ruleDialog.responseHeadersList,
+    ruleDialog.corsOrigins,
+    ruleDialog.corsMethods,
+    ruleDialog.corsHeaders,
+    ruleDialog.ipListText,
+    ruleDialog.uaListText,
+    ruleDialog.health
+  ]
+)
 const editorTab = ref('basic')
 let openGeneration = 0,
   healthRequest = 0
@@ -780,7 +797,10 @@ async function loadRuleHealth(ruleID) {
     const conf = res.data?.conf
     if (!current()) return
     if (!conf) throw new Error('Missing health configuration')
+    // 健康检查配置是异步读取的，不算用户改动。
+    const untouched = !guard.isDirty()
     ruleDialog.health = { ...emptyHealth(), ...conf, enabled: !!conf.enabled }
+    if (untouched) guard.markClean()
     ruleDialog.healthWasEnabled = !!conf.enabled
     ruleDialog.healthReady = true
   } catch {

@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import i18n from '../locales'
+import i18n, { serverLanguageReady } from '../locales'
+import { serverText } from '../locales/server-text'
 
 const { t } = i18n.global
 let deferredRedirects = 0
@@ -22,7 +23,7 @@ const request = axios.create({
 })
 
 request.interceptors.response.use(
-  (response) => {
+  async (response) => {
     const res = response.data
     if (res && typeof res === 'object' && 'code' in res) {
       if (res.code === 0) {
@@ -32,6 +33,8 @@ request.interceptors.response.use(
         redirectToLogin()
         return Promise.reject(new Error(res.msg || t('api.notLoggedIn')))
       }
+      await serverLanguageReady
+      res.msg = serverText(res.msg)
       ElMessage.error(res.msg || t('api.requestFailed'))
       return Promise.reject(new Error(res.msg || t('api.requestFailed')))
     }
@@ -51,6 +54,12 @@ request.interceptors.response.use(
       } catch {
         // 解析失败则回退到通用提示
       }
+    }
+    if (msg) {
+      await serverLanguageReady
+      msg = serverText(msg)
+      // 页面会直接读取 response.data.msg 显示，保持与提示一致。
+      if (error.response.data?.msg) error.response.data.msg = msg
     }
     ElMessage.error(msg || error.message || t('api.networkError'))
     return Promise.reject(error)
