@@ -307,11 +307,13 @@ func (s *Service) startLocked(site config.Site) error {
 		notify.Publish(notify.Event{Type: notify.TypeSiteListenError, Entity: site.Name, Level: notify.LevelError, Message: "站点 " + site.Name + " 监听 " + site.Listen + " 失败: " + err.Error()})
 		return err
 	}
+	ln = &gatedListener{Listener: ln, gate: siteConns}
 	ss.ln = ln
 	ss.srv = &http.Server{
 		Handler:           &siteHandler{ss: ss},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		ConnState:         siteConns.connState,
 		// 不设 WriteTimeout，避免掐断 WebSocket/流式长连接
 	}
 	if site.TLS {

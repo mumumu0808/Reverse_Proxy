@@ -35,10 +35,11 @@ func TestRunningExecutableRollbackHelper(t *testing.T) {
 	}
 	m := NewManager("0.3.5", dir)
 	m.restart = func() error { return errors.New("injected restart failure") }
+	m.verify = func(string, string) error { return nil }
 	if mode == "state" {
 		m.statusPath = filepath.Join(dir, "missing", "status.json")
 	}
-	m.staged = &stagedPackage{binaryPath: candidate, path: filepath.Join(dir, "payload.run"), inspection: Inspection{UploadID: "fixture", Manifest: Manifest{Version: "0.3.6"}}, expires: time.Now().Add(time.Minute)}
+	m.staged = &stagedPackage{binaryPath: candidate, inspection: Inspection{UploadID: "fixture", Manifest: Manifest{Version: "0.3.6"}}, expires: time.Now().Add(time.Minute)}
 	err = m.Install("fixture", false)
 	if mode == "state" && err == nil {
 		t.Fatal("state persistence should fail")

@@ -298,7 +298,8 @@ export default {
     update: {
       title: '上传包手动更新',
       noNetwork: '不会主动联网',
-      alert: '仅接受不超过 100 MiB、由项目 Ed25519 私钥签名且与当前架构匹配的 .run 包。包内脚本不会被执行。',
+      alert:
+        '仅接受不超过 100 MiB、由项目 Ed25519 私钥签名且与当前架构匹配的 .run 包。安装时会一并更新启动脚本与 LuCI 页面，不执行包内的安装脚本；新版本反复启动失败时自动恢复旧版本。',
       uploadHint: '拖入签名 .run 包，或点击选择',
       version: '版本',
       arch: '架构',
@@ -322,7 +323,7 @@ export default {
         inspecting: '正在检查',
         inspected: '已检查，等待确认',
         installing: '正在安装',
-        restarting: '正在重启',
+        restarting: '正在重启并确认运行正常',
         done: '更新完成',
         failed: '更新失败'
       },
@@ -340,7 +341,7 @@ export default {
       title: '配置备份',
       crossDevice: '跨设备迁移',
       alert:
-        '配置以设备绑定密钥加密存储，无法直接复制到其他路由器。导出会用你设置的备份口令重新加密，可在任意设备导入恢复。',
+        '配置以设备绑定密钥加密存储，无法直接复制到其他路由器。导出会用你设置的备份口令重新加密，可在任意设备导入恢复。备份包含已上传和已签发的证书、私钥及 ACME 账户私钥，请妥善保管文件与口令。',
       export: '导出备份',
       import: '导入恢复',
       exportTitle: '导出配置备份',
@@ -398,7 +399,10 @@ export default {
     clearAlert: '此操作会删除当前及全部轮转日志，无法恢复。',
     passwordLabel: '请输入当前管理密码',
     confirmClear: '确认清空',
-    cleared: '日志已清空，并写入新的安全审计记录'
+    cleared: '日志已清空，并写入新的安全审计记录',
+    memoryOnly: '访问日志仅保存在内存',
+    memoryOnlyHint: '减少闪存写入；保留最近 2000 条，重启后清空。系统与错误日志仍写入磁盘，既有访问日志文件不受影响。',
+    storageSaved: '日志保存方式已更新'
   },
   notifications: {
     eyebrow: '消息触达',

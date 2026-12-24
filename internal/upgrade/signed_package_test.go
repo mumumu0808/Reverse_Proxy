@@ -16,11 +16,21 @@ func TestBuiltSignedPackage(t *testing.T) {
 	if path == "" {
 		t.Skip("ANDEY_SIGNED_RUN is not set")
 	}
-	manifest, binaryPath, err := inspectSignedRun(path, t.TempDir())
+	m := NewManager("1.0.0", t.TempDir())
+	if key := os.Getenv("ANDEY_SIGNED_PUBKEY"); key != "" {
+		m.publicKey = key // CI 用一次性密钥签名的测试包
+	}
+	manifest, binaryPath, support, err := m.inspectSignedRun(path)
 	if err != nil {
 		t.Fatalf("inspect signed package: %v", err)
 	}
 	defer os.Remove(binaryPath)
+	for _, name := range []string{payloadListName, "andey-proxy.init", "andey-proxy.service", "andey-proxy-uninstall",
+		"luci/usr/share/rpcd/acl.d/luci-app-andeyproxy.json", "luci/usr/lib/lua/luci/i18n/andeyproxy.zh-cn.lmo"} {
+		if len(support[name]) == 0 {
+			t.Fatalf("release package lacks verified support file %s", name)
+		}
+	}
 	expectedArch := os.Getenv("ANDEY_SIGNED_ARCH")
 	if !versionPattern.MatchString(manifest.Version) || manifest.GOOS != "linux" || (expectedArch != "" && manifest.GOARCH != expectedArch) {
 		t.Fatalf("unexpected manifest: %+v", manifest)

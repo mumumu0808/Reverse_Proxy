@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"andey-proxy/internal/api"
@@ -115,6 +116,15 @@ func cgiHandler(rule config.SubRule) http.Handler {
 			// so use the inherited parent descriptor number here.
 			cmd.Dir = fmt.Sprintf("/proc/self/fd/%d", cwd.Fd())
 		}
+		credential, err := cgiCredential(rule)
+		if err != nil {
+			log.Printf("[webproxy] CGI启动失败: %v", err)
+			http.Error(w, "502 CGI launch failed", 502)
+			return
+		}
+		if credential != nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: credential}
+		}
 		cmd.Env = cgiEnvironment(r, rule)
 		cmd.Stdin = http.MaxBytesReader(w, r.Body, 8<<20)
 		cmd.Stderr = io.Discard
@@ -128,7 +138,11 @@ func cgiHandler(rule config.SubRule) http.Handler {
 			return
 		}
 		if e = cmd.Start(); e != nil {
-			log.Printf("[webproxy] CGI启动失败: %v", e)
+			if credential != nil && os.IsPermission(e) {
+				log.Printf("[webproxy] CGI启动失败: %v（以 nobody 运行时，目录与入口文件须允许其他用户读取和执行）", e)
+			} else {
+				log.Printf("[webproxy] CGI启动失败: %v", e)
+			}
 			http.Error(w, "502 CGI launch failed", 502)
 			return
 		}

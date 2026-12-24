@@ -45,6 +45,7 @@ func (h *siteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK, ss: h.ss}
 	h.ss.beginSiteStats()
+	defer limitBodyDrain(w, r, r.ContentLength)
 	defer func() {
 		ruleID := h.ss.siteSnapshot().ID
 		if sw.matchedRuleID != "" {
@@ -220,6 +221,7 @@ func (d *ruleDispatch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rule := matchedRule(r)
 	switch rule.Type {
 	case "reverse":
+		guardStalledBody(w, r)
 		if rule.MaxRequestBodyMiB > 0 {
 			limit := int64(rule.MaxRequestBodyMiB) << 20
 			if r.ContentLength > limit {

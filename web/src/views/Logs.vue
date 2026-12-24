@@ -10,6 +10,17 @@
       </template>
     </WorkspaceHeader>
     <el-card>
+      <div class="storage">
+        <el-switch
+          :model-value="accessMemoryOnly"
+          :loading="storageSaving"
+          :disabled="!storageLoaded"
+          :aria-label="$t('logs.memoryOnly')"
+          @change="setAccessMemoryOnly"
+        />
+        <span>{{ $t('logs.memoryOnly') }}</span>
+        <span class="muted">{{ $t('logs.memoryOnlyHint') }}</span>
+      </div>
       <div class="filters">
         <el-select
           :aria-label="$t('logs.typeAll')"
@@ -122,7 +133,10 @@ const filters = reactive({
   pagedOut = ref(false),
   clearOpen = ref(false),
   password = ref(''),
-  clearing = ref(false)
+  clearing = ref(false),
+  accessMemoryOnly = ref(false),
+  storageLoaded = ref(false),
+  storageSaving = ref(false)
 let pollTimer = null,
   retryTimer = null,
   es = null
@@ -231,6 +245,23 @@ async function clearLogs() {
     clearing.value = false
   }
 }
+async function loadStorage() {
+  try {
+    accessMemoryOnly.value = !!(await request.get('/api/logs/settings')).data?.accessMemoryOnly
+    storageLoaded.value = true
+  } catch {}
+}
+async function setAccessMemoryOnly(enabled) {
+  storageSaving.value = true
+  try {
+    await request.post('/api/logs/settings', { accessMemoryOnly: enabled })
+    accessMemoryOnly.value = enabled
+    ElMessage.success(t('logs.storageSaved'))
+  } catch {
+  } finally {
+    storageSaving.value = false
+  }
+}
 function resumeAuto() {
   pagedOut.value = false
   reload()
@@ -247,7 +278,10 @@ watch(paused, (v) => {
     reload()
   }
 })
-onMounted(reload)
+onMounted(() => {
+  reload()
+  loadStorage()
+})
 onUnmounted(() => {
   stopStream()
   stopPolling()
@@ -256,6 +290,13 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.storage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 14px;
+}
 .filters {
   display: grid;
   grid-template-columns: 120px 120px minmax(130px, 0.8fr) minmax(280px, 1.5fr) minmax(170px, 1fr) auto;

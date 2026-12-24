@@ -305,7 +305,7 @@ export default {
       title: 'Manual Update via Package',
       noNetwork: 'Never goes online on its own',
       alert:
-        'Only .run packages up to 100 MiB, signed by the project Ed25519 key and matching the current architecture are accepted. Scripts inside the package are never executed.',
+        'Only .run packages up to 100 MiB, signed by the project Ed25519 key and matching the current architecture are accepted. The startup script and LuCI pages are updated as well; the installer script in the package is not executed. If the new version repeatedly fails to start, the previous one is restored automatically.',
       uploadHint: 'Drop a signed .run package here, or click to select',
       version: 'Version',
       arch: 'Arch',
@@ -329,7 +329,7 @@ export default {
         inspecting: 'Inspecting',
         inspected: 'Inspected, awaiting confirmation',
         installing: 'Installing',
-        restarting: 'Restarting',
+        restarting: 'Restarting and verifying',
         done: 'Update complete',
         failed: 'Update failed'
       },
@@ -347,7 +347,7 @@ export default {
       title: 'Configuration Backup',
       crossDevice: 'Cross-device migration',
       alert:
-        'Configuration is stored encrypted with a device-bound key and cannot be copied to other routers directly. Export re-encrypts it with the backup passphrase you set, so it can be restored on any device.',
+        'Configuration is stored encrypted with a device-bound key and cannot be copied to other routers directly. Export re-encrypts it with the backup passphrase you set, so it can be restored on any device. The backup includes uploaded and issued certificates, private keys and the ACME account key; keep the file and passphrase safe.',
       export: 'Export Backup',
       import: 'Import & Restore',
       exportTitle: 'Export Configuration Backup',
@@ -408,7 +408,11 @@ export default {
     clearAlert: 'This deletes the current and all rotated logs and cannot be undone.',
     passwordLabel: 'Enter the current admin password',
     confirmClear: 'Clear All',
-    cleared: 'Logs cleared. A new security audit record was written'
+    cleared: 'Logs cleared. A new security audit record was written',
+    memoryOnly: 'Keep access logs in memory only',
+    memoryOnlyHint:
+      'Reduces flash wear. The latest 2,000 entries are kept and cleared on restart. System and error logs are still written to disk; existing access log files are left as they are.',
+    storageSaved: 'Log storage updated'
   },
   notifications: {
     eyebrow: 'Message Delivery',

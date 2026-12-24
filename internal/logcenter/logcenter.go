@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -114,6 +115,9 @@ type Center struct {
 	stop    chan struct{}
 	done    chan struct{}
 	hub     *streamHub
+
+	// accessMemoryOnly 为真时访问日志只留在内存，不再写闪存。
+	accessMemoryOnly atomic.Bool
 
 	// nextSeq 由 mu 保护，为内存条目发放唯一序号（含启动时载入的历史条目）。
 	nextSeq uint64
@@ -232,6 +236,13 @@ func entryType(e Entry) string {
 	return TypeSystem
 }
 
+// SetAccessMemoryOnly 切换访问日志的存储方式。只影响之后产生的日志：切换为内存时，
+// 磁盘上的既有访问日志原样保留，由管理员决定是否清空。系统与错误日志始终落盘。
+func (c *Center) SetAccessMemoryOnly(on bool) { c.accessMemoryOnly.Store(on) }
+
+// AccessMemoryOnly 返回访问日志当前是否只保存在内存。
+func (c *Center) AccessMemoryOnly() bool { return c.accessMemoryOnly.Load() }
+
 func validLogType(t string) bool { return t == "" || t == TypeAccess || t == TypeSystem }
 
 func (c *Center) storeOf(e Entry) *logStore {
@@ -261,6 +272,10 @@ func (c *Center) Add(e Entry) {
 	e.seq = c.nextSeq
 	st.entries.append(e, maxMemoryEntries)
 	c.mu.Unlock()
+	if st == c.access && c.accessMemoryOnly.Load() {
+		c.hub.publish(e)
+		return
+	}
 	// 唯一落盘路径：json.Marshal 保证一行一个 JSON 对象，
 	// 消息内嵌的换行会被转义，不会破坏 NDJSON 结构。
 	data, _ := json.Marshal(e)

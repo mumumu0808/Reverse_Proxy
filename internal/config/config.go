@@ -83,6 +83,7 @@ type SubRule struct {
 	WebDAVWritable    bool              `json:"webdavWritable,omitempty"`
 	CGIEntry          string            `json:"cgiEntry,omitempty"`
 	CGITimeoutSeconds int               `json:"cgiTimeoutSeconds,omitempty"`
+	CGIRunAs          string            `json:"cgiRunAs,omitempty"` // 空=沿用服务身份；nobody=低权限账号
 	AccessGroupID     string            `json:"accessGroupId,omitempty"`
 	ResponseHeaders   map[string]string `json:"responseHeaders,omitempty"`
 	PathRewritePrefix string            `json:"pathRewritePrefix,omitempty"`
@@ -163,15 +164,17 @@ type ForwardRule struct {
 
 // Settings 全局设置。
 type Settings struct {
-	MetricsHistory     bool                 `json:"metricsHistory,omitempty"`
-	AdminUser          string               `json:"adminUser"`
-	AdminPassHash      string               `json:"adminPassHash"` // bcrypt
-	AdminPort          int                  `json:"adminPort"`
-	MustChangePassword bool                 `json:"mustChangePassword,omitempty"`
-	TOTPEnabled        bool                 `json:"totpEnabled,omitempty"`
-	TOTPSecret         string               `json:"totpSecret,omitempty"`
-	TOTPRecoveryHashes []string             `json:"totpRecoveryHashes,omitempty"`
-	Notifications      NotificationSettings `json:"notifications,omitempty"`
+	MetricsHistory bool `json:"metricsHistory,omitempty"`
+	// AccessLogMemoryOnly 让访问日志只留在内存，减少路由器闪存写入；默认落盘。
+	AccessLogMemoryOnly bool                 `json:"accessLogMemoryOnly,omitempty"`
+	AdminUser           string               `json:"adminUser"`
+	AdminPassHash       string               `json:"adminPassHash"` // bcrypt
+	AdminPort           int                  `json:"adminPort"`
+	MustChangePassword  bool                 `json:"mustChangePassword,omitempty"`
+	TOTPEnabled         bool                 `json:"totpEnabled,omitempty"`
+	TOTPSecret          string               `json:"totpSecret,omitempty"`
+	TOTPRecoveryHashes  []string             `json:"totpRecoveryHashes,omitempty"`
+	Notifications       NotificationSettings `json:"notifications,omitempty"`
 }
 
 // NotificationSettings 保存通知中心的全局订阅范围与各渠道配置。

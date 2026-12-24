@@ -36,6 +36,9 @@ func (r *SubRule) ValidateAdvanced() error {
 		if r.CGITimeoutSeconds < 0 || r.CGITimeoutSeconds > 60 {
 			return fmt.Errorf("CGI执行超时须为0到60秒，0使用15秒")
 		}
+		if r.CGIRunAs != "" && r.CGIRunAs != "nobody" {
+			return fmt.Errorf("CGI执行身份只支持 nobody 或留空")
+		}
 	}
 	if len(r.ProxyErrorBody) > 65536 || len(r.ResponseHeaders) > 64 {
 		return fmt.Errorf("代理错误正文或响应头超过容量")
